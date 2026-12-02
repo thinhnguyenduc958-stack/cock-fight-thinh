@@ -1,15 +1,19 @@
 import {soundEngine} from '../audio/soundEngine';
-import {getEffectiveRoosterStats} from '../data/progression';
+import {createEmptySkillTree, getEffectiveCombatStats} from '../data/progression';
+import {COMBAT_SKILLS} from '../data/roosters';
 import {
   ArenaTier,
+  CombatSkillId,
   Fighter,
   FloatingText,
   GraphicsQuality,
+  LightningBoltEffect,
   MatchStats,
   Particle,
   RoosterDefinition,
-  RoosterUpgrades,
+  RoosterSkillTree,
   ShockwaveEffect,
+  SkillSlotRuntime,
   SlashEffect,
 } from '../types/game';
 
@@ -25,7 +29,7 @@ export interface InputState {
   moveY: number;
   attackQueued: boolean;
   dodgeQueued: boolean;
-  skillQueued: boolean;
+  skillSlotQueued: number | null; // 0, 1, or 2
 }
 
 export interface ArenaWorld {
@@ -36,6 +40,7 @@ export interface ArenaWorld {
   floatingTexts: FloatingText[];
   slashes: SlashEffect[];
   shockwaves: ShockwaveEffect[];
+  lightningBolts: LightningBoltEffect[];
   shakeTimer: number;
   shakeIntensity: number;
   elapsedTime: number;
@@ -45,18 +50,40 @@ export interface ArenaWorld {
   winner: 'player' | 'enemy' | null;
 }
 
+function createSkillSlots(
+  skillIds: [CombatSkillId, CombatSkillId, CombatSkillId],
+  skillLevels?: Partial<Record<CombatSkillId, number>>
+): SkillSlotRuntime[] {
+  return skillIds.map((id) => {
+    const def = COMBAT_SKILLS[id];
+    const lv = skillLevels?.[id] ?? 1;
+    // Slight cooldown refinement per rank, clamped for balance
+    const cooldownMax = Math.max(def.cooldown * 0.8, def.cooldown - (lv - 1) * 0.2);
+    return {
+      id,
+      cooldown: 0,
+      cooldownMax,
+      energyCost: def.energyCost,
+      chargesRemaining: def.maxCharges ?? null,
+      maxCharges: def.maxCharges ?? null,
+      level: lv,
+    };
+  });
+}
+
 function createFighter(
   id: 'player' | 'enemy',
   rooster: RoosterDefinition,
-  upgrades: RoosterUpgrades,
+  skillTree: RoosterSkillTree,
+  skillLevels: Partial<Record<CombatSkillId, number>> | undefined,
   statScale: number,
   startX: number,
   startY: number,
   startAngle: number
 ): Fighter {
-  const effective = getEffectiveRoosterStats(rooster.id, upgrades);
-  const maxHp = Math.round((155 + effective.defense * 6.5) * statScale);
-  const maxEnergy = Math.round(90 + effective.energy * 2.5);
+  const effective = getEffectiveCombatStats(rooster.id, skillTree);
+  const maxHp = Math.round(effective.maxHp * statScale);
+  const maxEnergy = effective.maxEnergy;
 
   return {
     id,
@@ -69,13 +96,14 @@ function createFighter(
     radius: FIGHTER_RADIUS,
     hp: maxHp,
     maxHp,
-    energy: Math.round(maxEnergy * 0.35),
+    energy: Math.round(maxEnergy * 0.45),
     maxEnergy,
     computedStats: {
-      attackDamage: Math.round((13 + effective.power * 1.15) * statScale),
-      moveSpeed: 185 + effective.speed * 7.2,
-      damageReduction: Math.min(0.45, effective.defense * 0.013),
-      energyRegen: 6.5 + effective.energy * 0.35,
+      attackDamage: Math.round(effective.attackDamage * statScale),
+      moveSpeed: effective.moveSpeed,
+      damageReduction: effective.damageReduction,
+      energyRegen: effective.energyRegen,
+      critChance: effective.critChance,
     },
     attackCooldown: 0,
     attackCooldownMax: 0.44,
@@ -91,9 +119,13 @@ function createFighter(
     dodgeDirX: 0,
     dodgeDirY: 0,
 
-    skillCooldown: 0,
-    skillCooldownMax: rooster.skill.cooldown,
+    skills: createSkillSlots(rooster.combatSkills, skillLevels),
     skillAnimTimer: 0,
+    fireDashTimer: 0,
+    fireDashDirX: 0,
+    fireDashDirY: 0,
+    fireDashHasHit: false,
+    healingAuraTimer: 0,
 
     shieldTimer: 0,
     speedBoostTimer: 0,
@@ -112,17 +144,28 @@ function createFighter(
 
 export function createArenaWorld(
   playerRooster: RoosterDefinition,
-  playerUpgrades: RoosterUpgrades,
+  playerSkillTree: RoosterSkillTree,
+  playerSkillLevels: Partial<Record<CombatSkillId, number>> | undefined,
   enemyRooster: RoosterDefinition,
   tier: ArenaTier,
   quality: GraphicsQuality,
   vibrationEnabled: boolean
 ): ArenaWorld {
-  const zeroUpgrades: RoosterUpgrades = {power: 0, speed: 0, defense: 0, energy: 0};
+  const aiTree = createEmptySkillTree();
+  // AI gets modest skill tree scaling based on tier difficulty
+  const aiTreeRank = Math.max(0, (tier.difficultyOrder - 1) * 2);
+  aiTree.attack = aiTreeRank;
+  aiTree.defense = aiTreeRank;
+  aiTree.speed = Math.min(6, aiTreeRank);
+  aiTree.stamina = aiTreeRank;
+  aiTree.critical = Math.min(5, tier.difficultyOrder - 1);
+  aiTree.recovery = Math.min(6, aiTreeRank);
+
   const player = createFighter(
     'player',
     playerRooster,
-    playerUpgrades,
+    playerSkillTree,
+    playerSkillLevels,
     1,
     ARENA_CENTER_X,
     ARENA_CENTER_Y + 175,
@@ -131,7 +174,8 @@ export function createArenaWorld(
   const enemy = createFighter(
     'enemy',
     enemyRooster,
-    zeroUpgrades,
+    aiTree,
+    undefined,
     tier.enemyStatMultiplier,
     ARENA_CENTER_X,
     ARENA_CENTER_Y - 175,
@@ -146,6 +190,7 @@ export function createArenaWorld(
     floatingTexts: [],
     slashes: [],
     shockwaves: [],
+    lightningBolts: [],
     shakeTimer: 0,
     shakeIntensity: 0,
     elapsedTime: 0,
@@ -250,19 +295,21 @@ function applyDamage(
   isSkill = false,
   forceCrit = false
 ): boolean {
-  // Dodge i-frames avoid damage!
+  // Dodge i-frames avoid damage
   if (defender.dodgeTimer > 0.03) {
     spawnFloatingText(world, defender.x, defender.y, 'NÉ!', '#38BDF8', 0.95);
     return false;
   }
 
-  const isCrit = forceCrit || Math.random() < 0.16;
+  const isCrit = forceCrit || Math.random() < attacker.computedStats.critChance;
   const critMult = isCrit ? 1.45 : 1;
-  const shieldMult = defender.shieldTimer > 0 ? 0.4 : 1;
-  const dmg = Math.max(
-    4,
-    Math.round(rawDamage * critMult * (1 - defender.computedStats.damageReduction) * shieldMult)
+  const shieldMult = defender.shieldTimer > 0 ? 0.45 : 1; // Iron Shield reduces 55% damage
+  const uncappedDmg = Math.round(
+    rawDamage * critMult * (1 - defender.computedStats.damageReduction) * shieldMult
   );
+  // Balance safeguard: single hit damage cap so no one-shot kills happen
+  const maxSingleHitCap = Math.round(defender.maxHp * 0.45);
+  const dmg = Math.min(maxSingleHitCap, Math.max(4, uncappedDmg));
 
   defender.hp = Math.max(0, defender.hp - dmg);
   defender.hitFlashTimer = 0.16;
@@ -278,7 +325,6 @@ function applyDamage(
   attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + (isSkill ? 4 : 11));
   defender.energy = Math.min(defender.maxEnergy, defender.energy + 6);
 
-  // Combo tracking
   attacker.comboCount += 1;
   attacker.comboResetTimer = 2.0;
 
@@ -290,13 +336,14 @@ function applyDamage(
     world.stats.damageTaken += dmg;
   }
 
-  // Cartoon comic hit visuals (no gore!)
-  const comicLabel = defender.shieldTimer > 0
-    ? `ĐỠ -${dmg}`
-    : isCrit
-      ? `CHÍ MẠNG -${dmg}!`
-      : `-${dmg}`;
-  const textColor = defender.shieldTimer > 0 ? '#93C5FD' : isCrit ? '#FACC15' : '#FFFFFF';
+  const comicLabel =
+    defender.shieldTimer > 0
+      ? `KHIÊN -${dmg}`
+      : isCrit
+        ? `CHÍ MẠNG -${dmg}!`
+        : `-${dmg}`;
+  const textColor =
+    defender.shieldTimer > 0 ? '#93C5FD' : isCrit ? '#FACC15' : '#FFFFFF';
   spawnFloatingText(world, defender.x, defender.y, comicLabel, textColor, isCrit ? 1.25 : 1);
 
   if (isCrit && Math.random() < 0.7) {
@@ -311,7 +358,6 @@ function applyDamage(
     );
   }
 
-  // Cartoon feather puff + star sparks
   spawnParticles(
     world,
     defender.x,
@@ -353,6 +399,7 @@ function tryBasicAttack(world: ArenaWorld, actor: Fighter, target: Fighter): voi
     actor.attackCooldown > 0 ||
     actor.attackWindup > 0 ||
     actor.dodgeTimer > 0 ||
+    actor.fireDashTimer > 0 ||
     actor.stunTimer > 0
   ) {
     return;
@@ -368,7 +415,6 @@ function tryBasicAttack(world: ArenaWorld, actor: Fighter, target: Fighter): voi
   actor.attackHasHit = false;
   actor.attackCooldown = actor.attackCooldownMax;
   actor.squashTimer = 0.14;
-  // Small forward lunge
   actor.vx += Math.cos(actor.angle) * 140;
   actor.vy += Math.sin(actor.angle) * 140;
   soundEngine.playAttack();
@@ -380,7 +426,12 @@ function tryDodge(
   dirX: number,
   dirY: number
 ): boolean {
-  if (actor.dodgeCooldown > 0 || actor.dodgeTimer > 0 || actor.stunTimer > 0) {
+  if (
+    actor.dodgeCooldown > 0 ||
+    actor.dodgeTimer > 0 ||
+    actor.fireDashTimer > 0 ||
+    actor.stunTimer > 0
+  ) {
     return false;
   }
   let dx = dirX;
@@ -422,175 +473,230 @@ function tryDodge(
   return true;
 }
 
-function trySpecialSkill(world: ArenaWorld, actor: Fighter, target: Fighter): boolean {
-  const skill = actor.rooster.skill;
-  if (
-    actor.skillCooldown > 0 ||
-    actor.energy < skill.energyCost ||
-    actor.stunTimer > 0
-  ) {
-    return false;
+export function canActivateSkill(actor: Fighter, slotIndex: number): boolean {
+  const slot = actor.skills[slotIndex];
+  if (!slot) return false;
+  if (actor.stunTimer > 0 || actor.fireDashTimer > 0) return false;
+  if (slot.cooldown > 0) return false;
+  if (actor.energy < slot.energyCost) return false;
+  if (slot.chargesRemaining !== null && slot.chargesRemaining <= 0) return false;
+  return true;
+}
+
+function tryActivateSkillSlot(
+  world: ArenaWorld,
+  actor: Fighter,
+  target: Fighter,
+  slotIndex: number
+): boolean {
+  if (!canActivateSkill(actor, slotIndex)) return false;
+  const slot = actor.skills[slotIndex];
+  const def = COMBAT_SKILLS[slot.id];
+
+  actor.energy -= slot.energyCost;
+  slot.cooldown = slot.cooldownMax;
+  if (slot.chargesRemaining !== null) {
+    slot.chargesRemaining = Math.max(0, slot.chargesRemaining - 1);
   }
 
-  actor.energy -= skill.energyCost;
-  actor.skillCooldown = skill.cooldown;
   actor.skillAnimTimer = 0.42;
-  actor.squashTimer = 0.28;
+  actor.squashTimer = 0.26;
 
   const dx = target.x - actor.x;
   const dy = target.y - actor.y;
   const dist = Math.hypot(dx, dy) || 1;
-  actor.angle = Math.atan2(dy, dx);
+  const rankScale = 1 + (slot.level - 1) * 0.08; // +8% potency per skill rank (Lv 1..5)
 
   if (actor.id === 'player') {
     world.stats.skillsUsed += 1;
   }
 
   soundEngine.playSkill();
-  spawnFloatingText(world, actor.x, actor.y - 12, skill.name.toUpperCase() + '!', actor.rooster.palette.accent, 1.15);
+  spawnFloatingText(world, actor.x, actor.y - 14, `${def.name.toUpperCase()}!`, def.accentColor, 1.12);
   triggerHaptic(world, 30);
 
-  switch (skill.type) {
-    case 'FLAME_WHIRL': {
-      actor.vx += (dx / dist) * 340;
-      actor.vy += (dy / dist) * 340;
-      world.shockwaves.push({
-        x: actor.x,
-        y: actor.y,
-        radius: 25,
-        maxRadius: 145,
-        color: '#F97316',
-        life: 0.35,
-        maxLife: 0.35,
-        lineWidth: 10,
-      });
-      spawnParticles(world, actor.x, actor.y, 16, ['#F97316', '#EF4444', '#FDE047'], 'spark', 150, 320, 5, 11, 0.45);
-      if (dist <= 155) {
-        applyDamage(world, actor, target, actor.computedStats.attackDamage * 1.9, 430, true);
-      }
+  switch (slot.id) {
+    case 'FIRE_DASH': {
+      const dirX = dist < 340 ? dx / dist : Math.cos(actor.angle);
+      const dirY = dist < 340 ? dy / dist : Math.sin(actor.angle);
+      actor.angle = Math.atan2(dirY, dirX);
+      actor.fireDashDirX = dirX;
+      actor.fireDashDirY = dirY;
+      actor.fireDashTimer = 0.28;
+      actor.fireDashHasHit = false;
+      spawnParticles(
+        world,
+        actor.x,
+        actor.y,
+        12,
+        ['#F97316', '#EF4444', '#FDE047'],
+        'spark',
+        120,
+        260,
+        5,
+        10,
+        0.38
+      );
       break;
     }
-    case 'THUNDER_DASH': {
-      const dashDist = Math.min(200, Math.max(60, dist - 28));
-      actor.x += (dx / dist) * dashDist;
-      actor.y += (dy / dist) * dashDist;
-      world.slashes.push({
-        x: actor.x,
-        y: actor.y,
-        angle: actor.angle,
-        radius: 95,
+    case 'THUNDER_STRIKE': {
+      actor.angle = Math.atan2(dy, dx);
+      const strikeX = actor.x + Math.cos(actor.angle) * Math.min(115, dist * 0.85 + 25);
+      const strikeY = actor.y + Math.sin(actor.angle) * Math.min(115, dist * 0.85 + 25);
+
+      world.lightningBolts.push({
+        x1: strikeX - 18,
+        y1: strikeY - 190,
+        x2: strikeX,
+        y2: strikeY,
         color: '#38BDF8',
-        life: 0.3,
-        maxLife: 0.3,
-        arcSpan: Math.PI * 1.1,
+        life: 0.34,
+        maxLife: 0.34,
       });
       world.shockwaves.push({
-        x: actor.x,
-        y: actor.y,
-        radius: 20,
-        maxRadius: 120,
+        x: strikeX,
+        y: strikeY,
+        radius: 18,
+        maxRadius: 118,
         color: '#38BDF8',
-        life: 0.3,
-        maxLife: 0.3,
-        lineWidth: 8,
+        life: 0.32,
+        maxLife: 0.32,
+        lineWidth: 9,
       });
-      spawnParticles(world, actor.x, actor.y, 14, ['#38BDF8', '#FDE047', '#FFFFFF'], 'spark', 180, 360, 4, 9, 0.4);
-      const newDist = Math.hypot(target.x - actor.x, target.y - actor.y);
-      if (newDist <= 130) {
-        const hit = applyDamage(world, actor, target, actor.computedStats.attackDamage * 1.75, 290, true);
+      spawnParticles(
+        world,
+        strikeX,
+        strikeY,
+        16,
+        ['#38BDF8', '#FDE047', '#FFFFFF'],
+        'spark',
+        160,
+        340,
+        4,
+        9,
+        0.42
+      );
+      triggerShake(world, 7, 0.16);
+
+      const hitDist = Math.hypot(target.x - strikeX, target.y - strikeY);
+      if (hitDist <= 120) {
+        const hit = applyDamage(
+          world,
+          actor,
+          target,
+          actor.computedStats.attackDamage * 1.78 * rankScale,
+          290,
+          true
+        );
         if (hit) {
-          target.stunTimer = 0.85;
-          spawnFloatingText(world, target.x, target.y - 18, 'CHOÁNG!', '#7DD3FC', 1.05);
+          target.stunTimer = 0.75;
+          spawnFloatingText(world, target.x, target.y - 22, 'CHOÁNG!', '#7DD3FC', 1.05);
         }
       }
       break;
     }
-    case 'TITAN_SLAM': {
-      actor.shieldTimer = 3.5;
+    case 'IRON_SHIELD': {
+      actor.shieldTimer = 3.5 + (slot.level - 1) * 0.25;
       world.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        radius: 25,
-        maxRadius: 165,
-        color: '#F59E0B',
-        life: 0.4,
-        maxLife: 0.4,
-        lineWidth: 12,
+        radius: 22,
+        maxRadius: 96,
+        color: '#60A5FA',
+        life: 0.35,
+        maxLife: 0.35,
+        lineWidth: 8,
       });
-      spawnParticles(world, actor.x, actor.y, 16, ['#94A3B8', '#F59E0B', '#FDE68A'], 'star', 140, 290, 5, 10, 0.45);
-      if (dist <= 165) {
-        applyDamage(world, actor, target, actor.computedStats.attackDamage * 1.6, 520, true);
-      }
+      spawnParticles(
+        world,
+        actor.x,
+        actor.y,
+        12,
+        ['#60A5FA', '#BFDBFE', '#FFFFFF'],
+        'star',
+        90,
+        210,
+        4,
+        8,
+        0.45
+      );
       break;
     }
-    case 'TORNADO_SPIN': {
-      actor.speedBoostTimer = 3.0;
+    case 'WIND_SPIN': {
       world.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        radius: 24,
-        maxRadius: 150,
+        radius: 26,
+        maxRadius: 165,
         color: '#10B981',
         life: 0.38,
         maxLife: 0.38,
-        lineWidth: 9,
+        lineWidth: 10,
       });
       world.slashes.push({
         x: actor.x,
         y: actor.y,
         angle: actor.angle,
-        radius: 125,
+        radius: 132,
         color: '#34D399',
         life: 0.34,
         maxLife: 0.34,
-        arcSpan: Math.PI * 1.9,
+        arcSpan: Math.PI * 1.95,
       });
-      spawnParticles(world, actor.x, actor.y, 16, ['#10B981', '#A7F3D0', '#38BDF8'], 'circle', 130, 300, 4, 10, 0.48);
-      if (dist <= 155) {
-        applyDamage(world, actor, target, actor.computedStats.attackDamage * 1.85, 330, true);
+      spawnParticles(
+        world,
+        actor.x,
+        actor.y,
+        18,
+        ['#10B981', '#A7F3D0', '#38BDF8'],
+        'circle',
+        140,
+        310,
+        4,
+        10,
+        0.48
+      );
+      if (dist <= 165) {
+        applyDamage(
+          world,
+          actor,
+          target,
+          actor.computedStats.attackDamage * 1.52 * rankScale,
+          540,
+          true
+        );
       }
       break;
     }
-    case 'PHANTOM_STRIKE': {
-      actor.stealthTimer = 1.2;
-      actor.speedBoostTimer = 1.4;
-      const behindX = target.x + (dx / dist) * 58;
-      const behindY = target.y + (dy / dist) * 58;
-      actor.x = behindX;
-      actor.y = behindY;
-      actor.angle = Math.atan2(target.y - actor.y, target.x - actor.x);
-      world.slashes.push({
-        x: target.x,
-        y: target.y,
-        angle: actor.angle,
-        radius: 85,
-        color: '#C084FC',
-        life: 0.32,
-        maxLife: 0.32,
-        arcSpan: Math.PI * 1.2,
-      });
-      spawnParticles(world, actor.x, actor.y, 14, ['#A855F7', '#EC4899', '#DDD6FE'], 'spark', 150, 320, 4, 9, 0.45);
-      applyDamage(world, actor, target, actor.computedStats.attackDamage * 1.75, 310, true, true);
-      break;
-    }
-    case 'SOLAR_NOVA': {
-      const healAmount = Math.round(actor.maxHp * 0.18);
+    case 'HEALING_AURA': {
+      const healPct = 0.22 + (slot.level - 1) * 0.02;
+      const healAmount = Math.round(actor.maxHp * healPct);
       actor.hp = Math.min(actor.maxHp, actor.hp + healAmount);
-      spawnFloatingText(world, actor.x, actor.y + 8, `+${healAmount} HP`, '#4ADE80', 1.1);
+      actor.healingAuraTimer = 0.75;
+      spawnFloatingText(world, actor.x, actor.y + 8, `+${healAmount} HP`, '#4ADE80', 1.15);
       world.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        radius: 30,
-        maxRadius: 180,
-        color: '#FACC15',
-        life: 0.44,
-        maxLife: 0.44,
-        lineWidth: 13,
+        radius: 20,
+        maxRadius: 115,
+        color: '#4ADE80',
+        life: 0.45,
+        maxLife: 0.45,
+        lineWidth: 9,
       });
-      spawnParticles(world, actor.x, actor.y, 20, ['#FACC15', '#FEF08A', '#F97316'], 'star', 160, 350, 5, 11, 0.5);
-      if (dist <= 185) {
-        applyDamage(world, actor, target, actor.computedStats.attackDamage * 2.0, 460, true);
-      }
+      spawnParticles(
+        world,
+        actor.x,
+        actor.y,
+        16,
+        ['#4ADE80', '#FEF08A', '#FFFFFF'],
+        'star',
+        90,
+        220,
+        4,
+        9,
+        0.55
+      );
       break;
     }
   }
@@ -602,14 +708,19 @@ function updateFighterTimers(fighter: Fighter, dt: number): void {
   fighter.attackCooldown = Math.max(0, fighter.attackCooldown - dt);
   fighter.dodgeCooldown = Math.max(0, fighter.dodgeCooldown - dt);
   fighter.dodgeTimer = Math.max(0, fighter.dodgeTimer - dt);
-  fighter.skillCooldown = Math.max(0, fighter.skillCooldown - dt);
   fighter.skillAnimTimer = Math.max(0, fighter.skillAnimTimer - dt);
+  fighter.fireDashTimer = Math.max(0, fighter.fireDashTimer - dt);
+  fighter.healingAuraTimer = Math.max(0, fighter.healingAuraTimer - dt);
   fighter.shieldTimer = Math.max(0, fighter.shieldTimer - dt);
   fighter.speedBoostTimer = Math.max(0, fighter.speedBoostTimer - dt);
   fighter.stealthTimer = Math.max(0, fighter.stealthTimer - dt);
   fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
   fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
   fighter.squashTimer = Math.max(0, fighter.squashTimer - dt);
+
+  for (const s of fighter.skills) {
+    s.cooldown = Math.max(0, s.cooldown - dt);
+  }
 
   if (fighter.comboResetTimer > 0) {
     fighter.comboResetTimer -= dt;
@@ -618,14 +729,51 @@ function updateFighterTimers(fighter: Fighter, dt: number): void {
     }
   }
 
-  // Passive energy regeneration
   fighter.energy = Math.min(
     fighter.maxEnergy,
     fighter.energy + fighter.computedStats.energyRegen * dt
   );
 }
 
-function updateAttackFrames(world: ArenaWorld, attacker: Fighter, defender: Fighter, dt: number): void {
+function updateAttackFrames(
+  world: ArenaWorld,
+  attacker: Fighter,
+  defender: Fighter,
+  dt: number
+): void {
+  // Fire Dash collision & flame trail
+  if (attacker.fireDashTimer > 0) {
+    spawnParticles(
+      world,
+      attacker.x - attacker.fireDashDirX * 18,
+      attacker.y - attacker.fireDashDirY * 18,
+      2,
+      ['#F97316', '#EF4444', '#FDE047'],
+      'spark',
+      40,
+      110,
+      5,
+      10,
+      0.26
+    );
+    if (!attacker.fireDashHasHit) {
+      const dist = Math.hypot(defender.x - attacker.x, defender.y - attacker.y);
+      if (dist <= attacker.radius + defender.radius + 16) {
+        attacker.fireDashHasHit = true;
+        const fireSlot = attacker.skills.find((s) => s.id === 'FIRE_DASH');
+        const rankScale = 1 + ((fireSlot?.level ?? 1) - 1) * 0.08;
+        applyDamage(
+          world,
+          attacker,
+          defender,
+          attacker.computedStats.attackDamage * 1.55 * rankScale,
+          360,
+          true
+        );
+      }
+    }
+  }
+
   if (attacker.attackWindup > 0) {
     attacker.attackWindup -= dt;
     if (attacker.attackWindup <= 0) {
@@ -664,12 +812,26 @@ function updateAttackFrames(world: ArenaWorld, attacker: Fighter, defender: Figh
   }
 }
 
+function pickAISkillSlot(ai: Fighter, player: Fighter, dist: number): number | null {
+  const aiHpRatio = ai.hp / ai.maxHp;
+  for (let i = 0; i < ai.skills.length; i++) {
+    if (!canActivateSkill(ai, i)) continue;
+    const id = ai.skills[i].id;
+    if (id === 'HEALING_AURA' && aiHpRatio < 0.58) return i;
+    if (id === 'IRON_SHIELD' && dist < 145 && ai.shieldTimer <= 0) return i;
+    if (id === 'WIND_SPIN' && dist <= 155) return i;
+    if (id === 'THUNDER_STRIKE' && dist <= 175) return i;
+    if (id === 'FIRE_DASH' && dist >= 85 && dist <= 260) return i;
+  }
+  return null;
+}
+
 function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number} {
   const ai = world.enemy;
   const player = world.player;
   const tier = world.tier;
 
-  if (ai.stunTimer > 0) {
+  if (ai.stunTimer > 0 || ai.fireDashTimer > 0) {
     return {moveX: 0, moveY: 0};
   }
 
@@ -679,10 +841,10 @@ function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number}
   const dirX = dx / dist;
   const dirY = dy / dist;
 
-  // Reactive dodge if player winds up an attack nearby
+  // Reactive dodge if player winds up an attack or Fire Dash nearby
   if (
-    (player.attackWindup > 0 || player.skillAnimTimer > 0.2) &&
-    dist < 125 &&
+    (player.attackWindup > 0 || player.fireDashTimer > 0 || player.skillAnimTimer > 0.2) &&
+    dist < 140 &&
     ai.dodgeCooldown <= 0 &&
     ai.dodgeTimer <= 0 &&
     Math.random() < tier.aiReactionChance * dt * 12
@@ -691,28 +853,23 @@ function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number}
     const perpX = -dirY * ai.aiStrafeDir;
     const perpY = dirX * ai.aiStrafeDir;
     tryDodge(world, ai, perpX - dirX * 0.4, perpY - dirY * 0.4);
-    ai.aiDecisionTimer = 0.3;
+    ai.aiDecisionTimer = 0.28;
     return {moveX: 0, moveY: 0};
   }
 
   ai.aiDecisionTimer -= dt;
   const hpRatio = ai.hp / ai.maxHp;
+  const readySkillIndex = pickAISkillSlot(ai, player, dist);
 
   if (ai.aiDecisionTimer <= 0) {
-    ai.aiDecisionTimer = 0.24 + Math.random() * 0.28;
-    if (Math.random() < 0.32) {
+    ai.aiDecisionTimer = 0.22 + Math.random() * 0.26;
+    if (Math.random() < 0.34) {
       ai.aiStrafeDir *= -1;
     }
 
-    // Decide AI state machine
-    if (
-      ai.energy >= ai.rooster.skill.energyCost &&
-      ai.skillCooldown <= 0 &&
-      dist <= 165 &&
-      Math.random() < tier.aiSkillPrecision
-    ) {
+    if (readySkillIndex !== null && Math.random() < tier.aiSkillPrecision) {
       ai.aiState = 'SKILL';
-    } else if (hpRatio < 0.28 && ai.attackCooldown > 0.12 && dist < 155) {
+    } else if (hpRatio < 0.26 && ai.attackCooldown > 0.12 && dist < 155) {
       ai.aiState = 'RETREAT';
     } else if (dist <= 86 && ai.attackCooldown <= 0.05) {
       ai.aiState = 'ATTACK';
@@ -726,7 +883,9 @@ function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number}
 
   switch (ai.aiState) {
     case 'SKILL': {
-      trySpecialSkill(world, ai, player);
+      if (readySkillIndex !== null) {
+        tryActivateSkillSlot(world, ai, player, readySkillIndex);
+      }
       ai.aiState = 'APPROACH';
       return {moveX: dirX, moveY: dirY};
     }
@@ -738,7 +897,6 @@ function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number}
       return {moveX: -dirY * ai.aiStrafeDir * 0.6, moveY: dirX * ai.aiStrafeDir * 0.6};
     }
     case 'RETREAT': {
-      // Avoid backing straight into arena wall
       const distFromCenter = Math.hypot(ai.x - ARENA_CENTER_X, ai.y - ARENA_CENTER_Y);
       if (distFromCenter > ARENA_RADIUS - 75) {
         return {moveX: -dirY * ai.aiStrafeDir, moveY: dirX * ai.aiStrafeDir};
@@ -759,7 +917,6 @@ function updateAI(world: ArenaWorld, dt: number): {moveX: number; moveY: number}
     case 'DODGE':
     case 'APPROACH':
     default: {
-      // Tactical strafing approach
       const strafeWeight = dist < 130 ? 0.55 : 0.25;
       const mx = dirX + -dirY * ai.aiStrafeDir * strafeWeight;
       const my = dirY + dirX * ai.aiStrafeDir * strafeWeight;
@@ -781,6 +938,10 @@ function integrateMovement(
   if (fighter.stunTimer > 0) {
     fighter.vx *= Math.pow(0.01, dt);
     fighter.vy *= Math.pow(0.01, dt);
+  } else if (fighter.fireDashTimer > 0) {
+    const dashSpeed = fighter.computedStats.moveSpeed * 2.85;
+    fighter.x += fighter.fireDashDirX * dashSpeed * dt;
+    fighter.y += fighter.fireDashDirY * dashSpeed * dt;
   } else if (fighter.dodgeTimer > 0) {
     const dashSpeed = fighter.computedStats.moveSpeed * 2.55;
     fighter.x += fighter.dodgeDirX * dashSpeed * dt;
@@ -817,7 +978,6 @@ function integrateMovement(
     const ny = dy / dist;
     fighter.x = ARENA_CENTER_X + nx * maxAllowed;
     fighter.y = ARENA_CENTER_Y + ny * maxAllowed;
-    // Slide along wall smoothly
     const outwardDot = fighter.vx * nx + fighter.vy * ny;
     if (outwardDot > 0) {
       fighter.vx -= outwardDot * nx;
@@ -858,9 +1018,8 @@ export function stepArenaWorld(
   updateFighterTimers(player, dt);
   updateFighterTimers(enemy, dt);
 
-  // Process player queued actions
-  if (input.skillQueued) {
-    trySpecialSkill(world, player, enemy);
+  if (input.skillSlotQueued !== null) {
+    tryActivateSkillSlot(world, player, enemy, input.skillSlotQueued);
   }
   if (input.dodgeQueued) {
     tryDodge(world, player, input.moveX, input.moveY);
@@ -869,19 +1028,15 @@ export function stepArenaWorld(
     tryBasicAttack(world, player, enemy);
   }
 
-  // AI step
   const aiMove = updateAI(world, dt);
 
-  // Movement integration
   integrateMovement(player, input.moveX, input.moveY, dt);
   integrateMovement(enemy, aiMove.moveX, aiMove.moveY, dt);
   resolveFighterCollision(player, enemy);
 
-  // Attack hit checks
   updateAttackFrames(world, player, enemy, dt);
   updateAttackFrames(world, enemy, player, dt);
 
-  // Effects update
   if (world.shakeTimer > 0) {
     world.shakeTimer = Math.max(0, world.shakeTimer - dt);
     if (world.shakeTimer === 0) world.shakeIntensity = 0;
@@ -930,7 +1085,12 @@ export function stepArenaWorld(
     sw.radius = 20 + (sw.maxRadius - 20) * progress;
   }
 
-  // Check victory/defeat
+  for (let i = world.lightningBolts.length - 1; i >= 0; i--) {
+    const lb = world.lightningBolts[i];
+    lb.life -= dt;
+    if (lb.life <= 0) world.lightningBolts.splice(i, 1);
+  }
+
   if (enemy.hp <= 0) {
     world.winner = 'player';
     spawnParticles(world, enemy.x, enemy.y, 24, ['#FDE047', '#F97316', '#FFFFFF'], 'feather', 120, 340, 6, 13, 0.8);

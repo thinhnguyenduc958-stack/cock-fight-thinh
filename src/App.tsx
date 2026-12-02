@@ -8,24 +8,32 @@ import {MissionsScreen} from './components/MissionsScreen';
 import {RoosterSelectScreen} from './components/RoosterSelectScreen';
 import {SettingsScreen} from './components/SettingsScreen';
 import {ShopScreen} from './components/ShopScreen';
+import {SkillUpgradeScreen} from './components/SkillUpgradeScreen';
 import {
   ACHIEVEMENTS,
   applyMatchOutcome,
   applyXpAndCoins,
   DAILY_MISSIONS,
+  getCombatSkillUpgradeCost,
+  getSkillTreeUpgradeCost,
   getUpgradeCost,
   loadProgress,
+  MAX_COMBAT_SKILL_LEVEL,
+  MAX_SKILL_TREE_LEVEL,
   MAX_UPGRADE_LEVEL,
   resetProgress,
   saveProgress,
 } from './data/progression';
-import {ARENA_TIERS, ROOSTER_MAP} from './data/roosters';
+import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP} from './data/roosters';
+import {useOnlineStatus} from './hooks/usePWAInstall';
 import {
+  CombatSkillId,
   GameSettings,
   MatchResult,
   PlayerProgress,
   RoosterId,
   ScreenId,
+  SkillStatKey,
   StatKey,
 } from './types/game';
 
@@ -33,6 +41,7 @@ const SCREEN_TO_PATH: Record<ScreenId, string> = {
   MENU: '/',
   PLAY: '/play',
   ROOSTER_SELECT: '/roosters',
+  SKILL_UPGRADE: '/skill-upgrade',
   SHOP: '/shop',
   COLLECTION: '/collection',
   MISSIONS: '/missions',
@@ -135,6 +144,8 @@ function AppContent() {
     [progress]
   );
 
+  const isOnline = useOnlineStatus();
+
   const handleUpgradeStat = useCallback(
     (id: RoosterId, stat: StatKey): boolean => {
       if (!progress.unlockedRoosters.includes(id)) return false;
@@ -142,6 +153,18 @@ function AppContent() {
       if (curLv >= MAX_UPGRADE_LEVEL) return false;
       const cost = getUpgradeCost(curLv);
       if (progress.coins < cost) return false;
+
+      const treeMap: Record<StatKey, SkillStatKey> = {
+        power: 'attack',
+        speed: 'speed',
+        defense: 'defense',
+        energy: 'stamina',
+      };
+      const mappedStat = treeMap[stat];
+      const nextTreeLv = Math.min(
+        MAX_SKILL_TREE_LEVEL,
+        progress.skillTrees[id][mappedStat] + 1
+      );
 
       const next: PlayerProgress = {
         ...progress,
@@ -151,6 +174,74 @@ function AppContent() {
           [id]: {
             ...progress.upgrades[id],
             [stat]: curLv + 1,
+          },
+        },
+        skillTrees: {
+          ...progress.skillTrees,
+          [id]: {
+            ...progress.skillTrees[id],
+            [mappedStat]: nextTreeLv,
+          },
+        },
+      };
+      saveProgress(next);
+      setProgress(next);
+      return true;
+    },
+    [progress]
+  );
+
+  const handleUpgradeSkillStat = useCallback(
+    (id: RoosterId, stat: SkillStatKey): boolean => {
+      if (!progress.unlockedRoosters.includes(id)) return false;
+      const curLv = progress.skillTrees[id][stat];
+      if (curLv >= MAX_SKILL_TREE_LEVEL) return false;
+      const cost = getSkillTreeUpgradeCost(curLv);
+      if (progress.coins < cost) return false;
+
+      const next: PlayerProgress = {
+        ...progress,
+        coins: progress.coins - cost,
+        skillTrees: {
+          ...progress.skillTrees,
+          [id]: {
+            ...progress.skillTrees[id],
+            [stat]: curLv + 1,
+          },
+        },
+      };
+      saveProgress(next);
+      setProgress(next);
+      return true;
+    },
+    [progress]
+  );
+
+  const handleUpgradeCombatSkill = useCallback(
+    (id: RoosterId, skillId: CombatSkillId): boolean => {
+      if (!progress.unlockedRoosters.includes(id)) return false;
+      const curLv = progress.skillLevels[id]?.[skillId] ?? 1;
+      if (curLv >= MAX_COMBAT_SKILL_LEVEL) return false;
+      const cost = getCombatSkillUpgradeCost(curLv);
+      if (progress.coins < cost) return false;
+
+      const curUnlocked = progress.unlockedSkills[id] || [];
+      const nextUnlocked = curUnlocked.includes(skillId)
+        ? curUnlocked
+        : [...curUnlocked, skillId];
+
+      const next: PlayerProgress = {
+        ...progress,
+        coins: progress.coins - cost,
+        unlockedSkills: {
+          ...progress.unlockedSkills,
+          [id]: nextUnlocked,
+        },
+        skillLevels: {
+          ...progress.skillLevels,
+          [id]: {
+            ...progress.skillLevels[id],
+            [skillId]: curLv + 1,
           },
         },
       };
@@ -267,6 +358,17 @@ function AppContent() {
               }
             />
             <Route
+              path="/skill-upgrade"
+              element={
+                <SkillUpgradeScreen
+                  progress={progress}
+                  onUpgradeSkillStat={handleUpgradeSkillStat}
+                  onUpgradeCombatSkill={handleUpgradeCombatSkill}
+                  onBack={() => navigateScreen('MENU')}
+                />
+              }
+            />
+            <Route
               path="/shop"
               element={
                 <ShopScreen
@@ -274,6 +376,7 @@ function AppContent() {
                   onUnlockRooster={handleUnlockRooster}
                   onUpgradeStat={handleUpgradeStat}
                   onSelectRooster={handleSelectRooster}
+                  onOpenSkillUpgrade={() => navigateScreen('SKILL_UPGRADE')}
                   onBack={() => navigateScreen('MENU')}
                 />
               }
@@ -316,7 +419,8 @@ function AppContent() {
               element={
                 <ArenaScreen
                   playerRooster={selectedRooster}
-                  playerUpgrades={progress.upgrades[selectedRooster.id]}
+                  playerSkillTree={progress.skillTrees[selectedRooster.id]}
+                  playerSkillLevels={progress.skillLevels[selectedRooster.id]}
                   tier={selectedTier}
                   settings={progress.settings}
                   onUpdateSettings={handleUpdateSettings}
@@ -327,6 +431,12 @@ function AppContent() {
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+
+          {!isOnline && (
+            <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-amber-500 text-stone-950 text-[10px] font-extrabold border border-stone-900 shadow-sm whitespace-nowrap">
+              Chế độ Ngoại tuyến · Đã lưu bộ nhớ đệm
+            </div>
+          )}
         </div>
 
         {/* Side Desktop Controls & Breed Summary (hidden on mobile/portrait) */}
@@ -351,8 +461,8 @@ function AppContent() {
               <span className="font-extrabold">K hoặc Shift</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-amber-200">
-              <span className="font-bold text-stone-700">Kỹ năng đặc biệt</span>
-              <span className="font-extrabold">L hoặc E</span>
+              <span className="font-bold text-stone-700">3 Kỹ năng đặc biệt</span>
+              <span className="font-extrabold">1 / 2 / 3 (Q / E / R)</span>
             </div>
             <div className="flex justify-between py-1.5">
               <span className="font-bold text-stone-700">Tạm dừng</span>
@@ -365,7 +475,10 @@ function AppContent() {
               Chiến kê đang chọn: {selectedRooster.name}
             </div>
             <div>
-              Tuyệt kỹ: <span className="font-bold text-orange-700">{selectedRooster.skill.name}</span>
+              Kỹ năng:{' '}
+              <span className="font-bold text-orange-700">
+                {selectedRooster.combatSkills.map((s) => COMBAT_SKILLS[s].name).join(' · ')}
+              </span>
             </div>
             <div>Sân đấu: {selectedTier.name}</div>
           </div>

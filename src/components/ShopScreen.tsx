@@ -15,6 +15,7 @@ interface ShopScreenProps {
   onUnlockRooster: (id: RoosterId) => boolean;
   onUpgradeStat: (id: RoosterId, stat: StatKey) => boolean;
   onSelectRooster: (id: RoosterId) => void;
+  onOpenSkillUpgrade: () => void;
   onBack: () => void;
 }
 
@@ -30,6 +31,7 @@ export function ShopScreen({
   onUnlockRooster,
   onUpgradeStat,
   onSelectRooster,
+  onOpenSkillUpgrade,
   onBack,
 }: ShopScreenProps) {
   const [tab, setTab] = useState<'roosters' | 'upgrades'>('upgrades');
@@ -37,7 +39,11 @@ export function ShopScreen({
 
   const targetRooster = ROOSTERS.find((r) => r.id === upgradeTargetId) || ROOSTERS[0];
   const targetUpgrades = progress.upgrades[targetRooster.id];
-  const effectiveStats = getEffectiveRoosterStats(targetRooster.id, targetUpgrades);
+  const effectiveStats = getEffectiveRoosterStats(
+    targetRooster.id,
+    targetUpgrades,
+    progress.skillTrees[targetRooster.id]
+  );
 
   return (
     <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
@@ -142,6 +148,16 @@ export function ShopScreen({
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onOpenSkillUpgrade();
+              }}
+              className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-amber-300 to-orange-400 text-stone-950 font-display text-sm font-extrabold border-2 border-stone-900 shadow-[0_2px_0_#1c1917]"
+            >
+              Mở Cây Kỹ Năng Chi Tiết (6 Chỉ Số Lv.10 + Tuyệt Kỹ) →
+            </button>
 
             {/* 4 Upgradeable Stat Rows */}
             <div className="space-y-2.5">

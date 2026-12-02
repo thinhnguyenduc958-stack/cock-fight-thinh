@@ -1,17 +1,23 @@
 import {
   AchievementDef,
+  CombatSkillId,
   MatchResult,
   MissionDef,
   PlayerProgress,
   RoosterId,
+  RoosterSkillTree,
   RoosterUpgrades,
+  SkillStatKey,
   StatKey,
 } from '../types/game';
-import {ARENA_TIERS, ROOSTER_MAP, ROOSTERS} from './roosters';
+import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP, ROOSTERS} from './roosters';
 
 const STORAGE_KEY = 'rooster_arena_save_v1';
+const CURRENT_SCHEMA_VERSION = 2;
 
 export const MAX_UPGRADE_LEVEL = 5;
+export const MAX_SKILL_TREE_LEVEL = 10;
+export const MAX_COMBAT_SKILL_LEVEL = 5;
 
 export function getTodayKey(): string {
   const now = new Date();
@@ -27,6 +33,14 @@ export function getXpForNextLevel(level: number): number {
 
 export function getUpgradeCost(currentLevel: number): number {
   return 90 + currentLevel * 75;
+}
+
+export function getSkillTreeUpgradeCost(currentLevel: number): number {
+  return 55 + currentLevel * 45 + Math.floor(currentLevel * currentLevel * 4);
+}
+
+export function getCombatSkillUpgradeCost(currentLevel: number): number {
+  return 110 + (currentLevel - 1) * 95;
 }
 
 export const DAILY_MISSIONS: MissionDef[] = [
@@ -129,14 +143,23 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'ach_max_stat',
     title: 'Huấn Luyện Đỉnh Cao',
-    description: 'Nâng một chỉ số bất kỳ lên cấp 5',
-    target: 5,
-    rewardCoins: 350,
+    description: 'Nâng một chỉ số kỹ năng lên cấp 10',
+    target: 10,
+    rewardCoins: 450,
     checkValue: (p) => {
       let maxVal = 0;
-      for (const id of Object.keys(p.upgrades) as RoosterId[]) {
-        const u = p.upgrades[id];
-        maxVal = Math.max(maxVal, u.power, u.speed, u.defense, u.energy);
+      for (const id of Object.keys(p.skillTrees) as RoosterId[]) {
+        const tree = p.skillTrees[id];
+        if (!tree) continue;
+        maxVal = Math.max(
+          maxVal,
+          tree.attack,
+          tree.defense,
+          tree.speed,
+          tree.stamina,
+          tree.critical,
+          tree.recovery
+        );
       }
       return maxVal;
     },
@@ -151,15 +174,58 @@ function createEmptyUpgrades(): Record<RoosterId, RoosterUpgrades> {
   return map;
 }
 
+export function createEmptySkillTree(): RoosterSkillTree {
+  return {
+    attack: 0,
+    defense: 0,
+    speed: 0,
+    stamina: 0,
+    critical: 0,
+    recovery: 0,
+  };
+}
+
+function createEmptySkillTrees(): Record<RoosterId, RoosterSkillTree> {
+  const map = {} as Record<RoosterId, RoosterSkillTree>;
+  for (const r of ROOSTERS) {
+    map[r.id] = createEmptySkillTree();
+  }
+  return map;
+}
+
+function createDefaultUnlockedSkills(): Record<RoosterId, CombatSkillId[]> {
+  const map = {} as Record<RoosterId, CombatSkillId[]>;
+  for (const r of ROOSTERS) {
+    map[r.id] = [...r.combatSkills];
+  }
+  return map;
+}
+
+function createDefaultSkillLevels(): Record<RoosterId, Partial<Record<CombatSkillId, number>>> {
+  const map = {} as Record<RoosterId, Partial<Record<CombatSkillId, number>>>;
+  for (const r of ROOSTERS) {
+    map[r.id] = {
+      [r.combatSkills[0]]: 1,
+      [r.combatSkills[1]]: 1,
+      [r.combatSkills[2]]: 1,
+    };
+  }
+  return map;
+}
+
 export function createDefaultProgress(): PlayerProgress {
   return {
-    coins: 200,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    coins: 250,
     xp: 0,
     level: 1,
     selectedRoosterId: 'pyro',
     selectedTierId: 'rookie',
     unlockedRoosters: ['pyro'],
     upgrades: createEmptyUpgrades(),
+    skillTrees: createEmptySkillTrees(),
+    unlockedSkills: createDefaultUnlockedSkills(),
+    skillLevels: createDefaultSkillLevels(),
     settings: {
       musicVolume: 0.45,
       sfxVolume: 0.75,
@@ -188,6 +254,12 @@ export function createDefaultProgress(): PlayerProgress {
   };
 }
 
+function clampInt(val: unknown, min: number, max: number, fallback = min): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(num)));
+}
+
 export function loadProgress(): PlayerProgress {
   const fallback = createDefaultProgress();
   try {
@@ -202,11 +274,63 @@ export function loadProgress(): PlayerProgress {
         const u = parsed.upgrades[r.id];
         if (u) {
           upgrades[r.id] = {
-            power: Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Number(u.power) || 0)),
-            speed: Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Number(u.speed) || 0)),
-            defense: Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Number(u.defense) || 0)),
-            energy: Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Number(u.energy) || 0)),
+            power: clampInt(u.power, 0, MAX_UPGRADE_LEVEL, 0),
+            speed: clampInt(u.speed, 0, MAX_UPGRADE_LEVEL, 0),
+            defense: clampInt(u.defense, 0, MAX_UPGRADE_LEVEL, 0),
+            energy: clampInt(u.energy, 0, MAX_UPGRADE_LEVEL, 0),
           };
+        }
+      }
+    }
+
+    // Migrate v1 4-stat upgrades into v2 6-stat skillTrees seamlessly without losing progress
+    const skillTrees = createEmptySkillTrees();
+    for (const r of ROOSTERS) {
+      const savedTree = parsed.skillTrees?.[r.id];
+      const legacy = upgrades[r.id];
+      if (savedTree) {
+        skillTrees[r.id] = {
+          attack: clampInt(savedTree.attack, 0, MAX_SKILL_TREE_LEVEL, 0),
+          defense: clampInt(savedTree.defense, 0, MAX_SKILL_TREE_LEVEL, 0),
+          speed: clampInt(savedTree.speed, 0, MAX_SKILL_TREE_LEVEL, 0),
+          stamina: clampInt(savedTree.stamina, 0, MAX_SKILL_TREE_LEVEL, 0),
+          critical: clampInt(savedTree.critical, 0, MAX_SKILL_TREE_LEVEL, 0),
+          recovery: clampInt(savedTree.recovery, 0, MAX_SKILL_TREE_LEVEL, 0),
+        };
+      } else {
+        skillTrees[r.id] = {
+          attack: clampInt(legacy.power * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+          defense: clampInt(legacy.defense * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+          speed: clampInt(legacy.speed * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+          stamina: clampInt(legacy.energy * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+          critical: 0,
+          recovery: clampInt(legacy.energy, 0, MAX_SKILL_TREE_LEVEL, 0),
+        };
+      }
+    }
+
+    const unlockedSkills = createDefaultUnlockedSkills();
+    if (parsed.unlockedSkills) {
+      for (const r of ROOSTERS) {
+        const list = parsed.unlockedSkills[r.id];
+        if (Array.isArray(list)) {
+          const valid = list.filter((s): s is CombatSkillId => Boolean(COMBAT_SKILLS[s as CombatSkillId]));
+          for (const required of r.combatSkills) {
+            if (!valid.includes(required)) valid.push(required);
+          }
+          unlockedSkills[r.id] = valid;
+        }
+      }
+    }
+
+    const skillLevels = createDefaultSkillLevels();
+    if (parsed.skillLevels) {
+      for (const r of ROOSTERS) {
+        const lvMap = parsed.skillLevels[r.id];
+        if (lvMap) {
+          for (const sid of r.combatSkills) {
+            skillLevels[r.id][sid] = clampInt(lvMap[sid], 1, MAX_COMBAT_SKILL_LEVEL, 1);
+          }
         }
       }
     }
@@ -228,7 +352,8 @@ export function loadProgress(): PlayerProgress {
 
     const dailyMatchesDate = parsed.daily?.dateKey === today;
 
-    return {
+    const migrated: PlayerProgress = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : fallback.coins,
       xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? Math.floor(parsed.xp) : fallback.xp,
       level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : fallback.level,
@@ -236,6 +361,9 @@ export function loadProgress(): PlayerProgress {
       selectedTierId,
       unlockedRoosters: unlocked,
       upgrades,
+      skillTrees,
+      unlockedSkills,
+      skillLevels,
       settings: {
         musicVolume:
           typeof parsed.settings?.musicVolume === 'number'
@@ -256,25 +384,26 @@ export function loadProgress(): PlayerProgress {
             ? parsed.settings.quality
             : fallback.settings.quality,
       },
-      daily: dailyMatchesDate && parsed.daily
-        ? {
-            dateKey: today,
-            matchesPlayed: Number(parsed.daily.matchesPlayed) || 0,
-            matchesWon: Number(parsed.daily.matchesWon) || 0,
-            hitsLanded: Number(parsed.daily.hitsLanded) || 0,
-            skillsUsed: Number(parsed.daily.skillsUsed) || 0,
-            dodgesDone: Number(parsed.daily.dodgesDone) || 0,
-            claimedIds: Array.isArray(parsed.daily.claimedIds) ? parsed.daily.claimedIds : [],
-          }
-        : {
-            dateKey: today,
-            matchesPlayed: 0,
-            matchesWon: 0,
-            hitsLanded: 0,
-            skillsUsed: 0,
-            dodgesDone: 0,
-            claimedIds: [],
-          },
+      daily:
+        dailyMatchesDate && parsed.daily
+          ? {
+              dateKey: today,
+              matchesPlayed: Number(parsed.daily.matchesPlayed) || 0,
+              matchesWon: Number(parsed.daily.matchesWon) || 0,
+              hitsLanded: Number(parsed.daily.hitsLanded) || 0,
+              skillsUsed: Number(parsed.daily.skillsUsed) || 0,
+              dodgesDone: Number(parsed.daily.dodgesDone) || 0,
+              claimedIds: Array.isArray(parsed.daily.claimedIds) ? parsed.daily.claimedIds : [],
+            }
+          : {
+              dateKey: today,
+              matchesPlayed: 0,
+              matchesWon: 0,
+              hitsLanded: 0,
+              skillsUsed: 0,
+              dodgesDone: 0,
+              claimedIds: [],
+            },
       career: {
         totalMatches: Number(parsed.career?.totalMatches) || 0,
         totalWins: Number(parsed.career?.totalWins) || 0,
@@ -288,6 +417,13 @@ export function loadProgress(): PlayerProgress {
           : [],
       },
     };
+
+    // Persist migrated v2 format cleanly if upgrading from v1
+    if ((parsed.schemaVersion || 1) < CURRENT_SCHEMA_VERSION) {
+      saveProgress(migrated);
+    }
+
+    return migrated;
   } catch {
     return fallback;
   }
@@ -307,11 +443,71 @@ export function resetProgress(): PlayerProgress {
   return fresh;
 }
 
+export function getEffectiveCombatStats(
+  roosterId: RoosterId,
+  skillTree: RoosterSkillTree
+): {
+  attackDamage: number;
+  maxHp: number;
+  damageReduction: number;
+  moveSpeed: number;
+  maxEnergy: number;
+  critChance: number;
+  energyRegen: number;
+} {
+  const base = ROOSTER_MAP[roosterId].baseStats;
+  return {
+    attackDamage: Math.round(13 + base.power * 1.1 + skillTree.attack * 1.6),
+    maxHp: Math.round(155 + base.defense * 6 + skillTree.defense * 9),
+    damageReduction: Math.min(0.48, base.defense * 0.011 + skillTree.defense * 0.015),
+    moveSpeed: Math.round(185 + base.speed * 6.8 + skillTree.speed * 7.5),
+    maxEnergy: Math.round(90 + base.energy * 2.2 + skillTree.stamina * 6.5),
+    critChance: Math.min(0.4, 0.12 + skillTree.critical * 0.022),
+    energyRegen: Number((6.5 + base.energy * 0.3 + skillTree.recovery * 0.72).toFixed(1)),
+  };
+}
+
+export function getSkillStatPreview(
+  roosterId: RoosterId,
+  skillTree: RoosterSkillTree,
+  stat: SkillStatKey,
+  levelOffset = 0
+): string {
+  const simulated: RoosterSkillTree = {
+    ...skillTree,
+    [stat]: Math.min(MAX_SKILL_TREE_LEVEL, skillTree[stat] + levelOffset),
+  };
+  const s = getEffectiveCombatStats(roosterId, simulated);
+  switch (stat) {
+    case 'attack':
+      return `${s.attackDamage} ST`;
+    case 'defense':
+      return `${s.maxHp} HP · ${Math.round(s.damageReduction * 100)}% giáp`;
+    case 'speed':
+      return `${s.moveSpeed} tốc`;
+    case 'stamina':
+      return `${s.maxEnergy} NL`;
+    case 'critical':
+      return `${Math.round(s.critChance * 100)}%`;
+    case 'recovery':
+      return `${s.energyRegen}/s`;
+  }
+}
+
 export function getEffectiveRoosterStats(
   roosterId: RoosterId,
-  upgrades: RoosterUpgrades
+  upgrades: RoosterUpgrades,
+  skillTree?: RoosterSkillTree
 ): Record<StatKey, number> {
   const base = ROOSTER_MAP[roosterId].baseStats;
+  if (skillTree) {
+    return {
+      power: base.power + skillTree.attack,
+      speed: base.speed + skillTree.speed,
+      defense: base.defense + skillTree.defense,
+      energy: base.energy + Math.round((skillTree.stamina + skillTree.recovery) * 0.5),
+    };
+  }
   return {
     power: base.power + upgrades.power * 2,
     speed: base.speed + upgrades.speed * 2,

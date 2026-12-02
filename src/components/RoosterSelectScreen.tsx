@@ -62,7 +62,7 @@ export function RoosterSelectScreen({
               <div className="mt-1.5 flex items-start gap-1.5 text-xs text-stone-700 bg-amber-100/70 rounded-xl p-2">
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-extrabold">{activeRooster.skill.name}: </span>
+                  <span className="font-extrabold">3 Kỹ năng: </span>
                   <span>{activeRooster.skill.description}</span>
                 </div>
               </div>
@@ -71,6 +71,7 @@ export function RoosterSelectScreen({
           <StatBars
             roosterId={activeRooster.id}
             upgrades={progress.upgrades[activeRooster.id]}
+            skillTree={progress.skillTrees[activeRooster.id]}
             compact={true}
           />
         </section>

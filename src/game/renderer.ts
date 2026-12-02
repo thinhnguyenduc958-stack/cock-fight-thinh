@@ -555,6 +555,20 @@ export function renderArenaWorld(
       squashFactor: f.squashTimer > 0 ? Math.sin((f.squashTimer / 0.18) * Math.PI) : 0,
     });
 
+    // Healing Aura emerald/gold glow
+    if (f.healingAuraTimer > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.85, f.healingAuraTimer * 1.2);
+      ctx.strokeStyle = '#4ADE80';
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.18)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius + 14 + Math.sin(world.elapsedTime * 16) * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Stun stars above head
     if (f.stunTimer > 0) {
       ctx.save();
@@ -568,6 +582,36 @@ export function renderArenaWorld(
       }
       ctx.restore();
     }
+  }
+
+  // Lightning bolts (THUNDER_STRIKE)
+  for (const lb of world.lightningBolts) {
+    const alpha = Math.max(0, lb.life / lb.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.shadowColor = lb.color;
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 6 * alpha + 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lb.x1, lb.y1);
+    const segments = 5;
+    for (let s = 1; s < segments; s++) {
+      const t = s / segments;
+      const jx = lb.x1 + (lb.x2 - lb.x1) * t + (Math.random() - 0.5) * 28;
+      const jy = lb.y1 + (lb.y2 - lb.y1) * t;
+      ctx.lineTo(jx, jy);
+    }
+    ctx.lineTo(lb.x2, lb.y2);
+    ctx.stroke();
+
+    ctx.strokeStyle = lb.color;
+    ctx.lineWidth = 10 * alpha + 3;
+    ctx.globalAlpha = alpha * 0.45;
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Particles

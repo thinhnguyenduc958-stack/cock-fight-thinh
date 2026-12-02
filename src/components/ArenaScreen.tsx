@@ -1,7 +1,18 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Pause, Play, RotateCcw, Shield, Sparkles, Swords, Volume2, VolumeX, Wind, Home, Trophy} from 'lucide-react';
+import {
+  Home,
+  Pause,
+  Play,
+  RotateCcw,
+  Shield,
+  Swords,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Wind,
+} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
-import {ROOSTERS} from '../data/roosters';
+import {COMBAT_SKILLS, ROOSTERS} from '../data/roosters';
 import {
   ArenaWorld,
   createArenaWorld,
@@ -13,17 +24,21 @@ import {
 import {renderArenaWorld} from '../game/renderer';
 import {
   ArenaTier,
+  CombatSkillId,
   GameSettings,
   MatchPhase,
   MatchResult,
   RoosterDefinition,
-  RoosterUpgrades,
+  RoosterSkillTree,
+  SkillSlotRuntime,
 } from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
+import {CombatSkillIcon} from './SkillIcon';
 
 interface ArenaScreenProps {
   playerRooster: RoosterDefinition;
-  playerUpgrades: RoosterUpgrades;
+  playerSkillTree: RoosterSkillTree;
+  playerSkillLevels?: Partial<Record<CombatSkillId, number>>;
   tier: ArenaTier;
   settings: GameSettings;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
@@ -42,11 +57,8 @@ interface HudSnapshot {
   enemyMaxEnergy: number;
   dodgeCooldown: number;
   dodgeCooldownMax: number;
-  skillCooldown: number;
-  skillCooldownMax: number;
-  skillCost: number;
+  skills: SkillSlotRuntime[];
   combo: number;
-  aiState: string;
 }
 
 function pickEnemyRooster(playerId: string, tierOrder: number): RoosterDefinition {
@@ -55,9 +67,45 @@ function pickEnemyRooster(playerId: string, tierOrder: number): RoosterDefinitio
   return pool[index];
 }
 
+function CooldownCircle({
+  remaining,
+  total,
+  size,
+}: {
+  remaining: number;
+  total: number;
+  size: number;
+}) {
+  if (remaining <= 0 || total <= 0) return null;
+  const r = size / 2 - 3;
+  const c = 2 * Math.PI * r;
+  const ratio = Math.min(1, Math.max(0, remaining / total));
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      className="absolute inset-0 -rotate-90 pointer-events-none"
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke="rgba(255,255,255,0.88)"
+        strokeWidth="3.5"
+        strokeDasharray={c}
+        strokeDashoffset={c * (1 - ratio)}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function ArenaScreen({
   playerRooster,
-  playerUpgrades,
+  playerSkillTree,
+  playerSkillLevels,
   tier,
   settings,
   onUpdateSettings,
@@ -90,28 +138,29 @@ export function ArenaScreen({
   });
 
   const keysRef = useRef<Set<string>>(new Set());
-  const queuedActionsRef = useRef<{attack: boolean; dodge: boolean; skill: boolean}>({
+  const queuedActionsRef = useRef<{
+    attack: boolean;
+    dodge: boolean;
+    skillSlot: number | null;
+  }>({
     attack: false,
     dodge: false,
-    skill: false,
+    skillSlot: null,
   });
 
   const [hud, setHud] = useState<HudSnapshot>({
     playerHp: 100,
     playerMaxHp: 100,
-    playerEnergy: 30,
+    playerEnergy: 45,
     playerMaxEnergy: 100,
     enemyHp: 100,
     enemyMaxHp: 100,
-    enemyEnergy: 30,
+    enemyEnergy: 45,
     enemyMaxEnergy: 100,
     dodgeCooldown: 0,
     dodgeCooldownMax: 1.5,
-    skillCooldown: 0,
-    skillCooldownMax: playerRooster.skill.cooldown,
-    skillCost: playerRooster.skill.energyCost,
+    skills: [],
     combo: 0,
-    aiState: 'PATROL',
   });
 
   const initMatch = useCallback(
@@ -120,7 +169,8 @@ export function ArenaScreen({
       setEnemyRooster(opponent);
       const w = createArenaWorld(
         playerRooster,
-        playerUpgrades,
+        playerSkillTree,
+        playerSkillLevels,
         opponent,
         tier,
         settings.quality,
@@ -133,7 +183,7 @@ export function ArenaScreen({
       setPhase('COUNTDOWN');
       setCountdownText('3');
       setMatchResult(null);
-      queuedActionsRef.current = {attack: false, dodge: false, skill: false};
+      queuedActionsRef.current = {attack: false, dodge: false, skillSlot: null};
       setHud({
         playerHp: w.player.hp,
         playerMaxHp: w.player.maxHp,
@@ -145,17 +195,13 @@ export function ArenaScreen({
         enemyMaxEnergy: w.enemy.maxEnergy,
         dodgeCooldown: 0,
         dodgeCooldownMax: w.player.dodgeCooldownMax,
-        skillCooldown: 0,
-        skillCooldownMax: w.player.skillCooldownMax,
-        skillCost: w.player.rooster.skill.energyCost,
+        skills: w.player.skills.map((s) => ({...s})),
         combo: 0,
-        aiState: 'PATROL',
       });
     },
-    [playerRooster, playerUpgrades, tier, settings.quality, settings.vibration]
+    [playerRooster, playerSkillTree, playerSkillLevels, tier, settings.quality, settings.vibration]
   );
 
-  // Initialize match on mount
   useEffect(() => {
     initMatch(enemyRooster);
     soundEngine.startArenaMusic();
@@ -165,7 +211,6 @@ export function ArenaScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync live settings into world & sound engine
   useEffect(() => {
     soundEngine.applySettings(settings);
     if (worldRef.current) {
@@ -190,8 +235,12 @@ export function ArenaScreen({
         queuedActionsRef.current.attack = true;
       } else if (k === 'k' || k === 'shift') {
         queuedActionsRef.current.dodge = true;
-      } else if (k === 'l' || k === 'e') {
-        queuedActionsRef.current.skill = true;
+      } else if (k === '1' || k === 'q') {
+        queuedActionsRef.current.skillSlot = 0;
+      } else if (k === '2' || k === 'e') {
+        queuedActionsRef.current.skillSlot = 1;
+      } else if (k === '3' || k === 'r' || k === 'l') {
+        queuedActionsRef.current.skillSlot = 2;
       } else if (k === 'escape' || k === 'p') {
         if (phaseRef.current === 'FIGHTING') {
           phaseRef.current = 'PAUSED';
@@ -252,7 +301,6 @@ export function ArenaScreen({
             soundEngine.playCountdown(true);
           }
         } else if (phaseRef.current === 'FIGHTING') {
-          // Combine joystick + keyboard movement
           let mx = joyVecRef.current.x;
           let my = joyVecRef.current.y;
           const keys = keysRef.current;
@@ -271,15 +319,14 @@ export function ArenaScreen({
             moveY: my,
             attackQueued: queuedActionsRef.current.attack,
             dodgeQueued: queuedActionsRef.current.dodge,
-            skillQueued: queuedActionsRef.current.skill,
+            skillSlotQueued: queuedActionsRef.current.skillSlot,
           };
           queuedActionsRef.current.attack = false;
           queuedActionsRef.current.dodge = false;
-          queuedActionsRef.current.skill = false;
+          queuedActionsRef.current.skillSlot = null;
 
           stepArenaWorld(world, input, dt);
 
-          // Check win/loss transition
           if (world.winner) {
             phaseRef.current = 'FINISHED';
             setPhase('FINISHED');
@@ -288,11 +335,13 @@ export function ArenaScreen({
             const victory = world.winner === 'player';
             const hpPct = Math.round((world.player.hp / world.player.maxHp) * 100);
             const coinsEarned = victory
-              ? Math.round(tier.rewardCoins + (hpPct >= 60 ? 25 : 0) + Math.min(35, world.stats.maxCombo * 4))
+              ? Math.round(
+                  tier.rewardCoins +
+                    (hpPct >= 60 ? 25 : 0) +
+                    Math.min(35, world.stats.maxCombo * 4)
+                )
               : Math.round(tier.rewardCoins * 0.35);
-            const xpEarned = victory
-              ? tier.rewardXp
-              : Math.round(tier.rewardXp * 0.4);
+            const xpEarned = victory ? tier.rewardXp : Math.round(tier.rewardXp * 0.4);
 
             if (victory) soundEngine.playVictory();
             else soundEngine.playDefeat();
@@ -310,13 +359,11 @@ export function ArenaScreen({
           }
         }
 
-        // Render frame
         ctx.save();
         ctx.scale(dpr, dpr);
         renderArenaWorld(ctx, world);
         ctx.restore();
 
-        // Sync React HUD at ~15fps to keep React renders light on Android
         hudSyncAccum += dt;
         if (hudSyncAccum >= 0.065 || world.winner) {
           hudSyncAccum = 0;
@@ -331,11 +378,8 @@ export function ArenaScreen({
             enemyMaxEnergy: world.enemy.maxEnergy,
             dodgeCooldown: world.player.dodgeCooldown,
             dodgeCooldownMax: world.player.dodgeCooldownMax,
-            skillCooldown: world.player.skillCooldown,
-            skillCooldownMax: world.player.skillCooldownMax,
-            skillCost: world.player.rooster.skill.energyCost,
+            skills: world.player.skills.map((s) => ({...s})),
             combo: world.player.comboCount,
-            aiState: world.enemy.aiState,
           });
         }
       }
@@ -352,19 +396,6 @@ export function ArenaScreen({
   // Virtual Joystick Multi-touch Pointer Handlers
   const maxJoyRadius = 42;
 
-  const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    soundEngine.unlock();
-    if (joyPointerIdRef.current !== null) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    joyPointerIdRef.current = e.pointerId;
-    joyOriginRef.current = {x: cx, y: cy};
-    e.currentTarget.setPointerCapture(e.pointerId);
-    updateJoystick(e.clientX, e.clientY);
-  };
-
   const updateJoystick = (clientX: number, clientY: number) => {
     const dx = clientX - joyOriginRef.current.x;
     const dy = clientY - joyOriginRef.current.y;
@@ -379,6 +410,20 @@ export function ArenaScreen({
       y: ky / maxJoyRadius,
     };
     setJoyKnob({x: kx, y: ky, active: true});
+  };
+
+  const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    soundEngine.unlock();
+    if (joyPointerIdRef.current !== null) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyPointerIdRef.current = e.pointerId;
+    joyOriginRef.current = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateJoystick(e.clientX, e.clientY);
   };
 
   const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -414,7 +459,6 @@ export function ArenaScreen({
     soundEngine.startArenaMusic();
   };
 
-  const skillReady = hud.skillCooldown <= 0 && hud.playerEnergy >= hud.skillCost;
   const dodgeReady = hud.dodgeCooldown <= 0;
 
   return (
@@ -436,15 +480,20 @@ export function ArenaScreen({
                 style={{width: `${Math.max(0, (hud.playerHp / hud.playerMaxHp) * 100)}%`}}
               />
             </div>
-            <div className="mt-1 h-1.5 bg-stone-900/80 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-sky-400 to-amber-300 transition-[width] duration-100"
-                style={{width: `${Math.max(0, (hud.playerEnergy / hud.playerMaxEnergy) * 100)}%`}}
-              />
+            <div className="mt-1 flex items-center gap-1.5">
+              <div className="flex-1 h-1.5 bg-stone-900/80 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-400 to-amber-300 transition-[width] duration-100"
+                  style={{width: `${Math.max(0, (hud.playerEnergy / hud.playerMaxEnergy) * 100)}%`}}
+                />
+              </div>
+              <span className="text-[9px] font-extrabold text-sky-200 tabular-nums">
+                {Math.floor(hud.playerEnergy)}/{hud.playerMaxEnergy}
+              </span>
             </div>
           </div>
 
-          {/* Center Pause & Tier */}
+          {/* Center Pause */}
           <div className="flex flex-col items-center shrink-0 px-1">
             <button
               type="button"
@@ -479,7 +528,6 @@ export function ArenaScreen({
           </div>
         </div>
 
-        {/* Combo & Arena sub-strip */}
         <div className="flex items-center justify-between mt-1 text-[11px] font-semibold text-amber-200/90">
           <span>{tier.name}</span>
           {hud.combo >= 2 && (
@@ -490,14 +538,13 @@ export function ArenaScreen({
         </div>
       </header>
 
-      {/* Main Arena Canvas Viewport - Always fits full circular arena in frame */}
+      {/* Main Arena Canvas Viewport */}
       <div className="relative flex-1 flex items-center justify-center min-h-0 px-1">
         <canvas
           ref={canvasRef}
           className="max-w-full max-h-full w-auto h-auto aspect-[720/820] rounded-2xl shadow-inner"
         />
 
-        {/* Countdown Overlay */}
         {phase === 'COUNTDOWN' && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div className="px-8 py-4 rounded-3xl bg-stone-950/75 border-2 border-amber-400 text-center animate-bounce">
@@ -513,106 +560,148 @@ export function ArenaScreen({
       </div>
 
       {/* Bottom Ergonomic Multi-Touch Control Deck */}
-      <div className="relative z-20 flex items-end justify-between px-4 pb-safe pt-2 bg-gradient-to-t from-stone-950/85 via-stone-950/45 to-transparent">
+      <div className="relative z-20 flex items-end justify-between px-3 pb-safe pt-1 bg-gradient-to-t from-stone-950/90 via-stone-950/50 to-transparent">
         {/* Left Virtual Joystick */}
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center shrink-0">
           <div
             onPointerDown={handleJoyPointerDown}
             onPointerMove={handleJoyPointerMove}
             onPointerUp={handleJoyPointerUp}
             onPointerCancel={handleJoyPointerUp}
-            className="relative w-32 h-32 rounded-full bg-stone-900/55 border-2 border-amber-200/35 backdrop-blur-xs flex items-center justify-center no-touch-scroll touch-none"
+            className="relative w-30 h-30 rounded-full bg-stone-900/60 border-2 border-amber-200/35 backdrop-blur-xs flex items-center justify-center no-touch-scroll touch-none"
             aria-label="Joystick di chuyển"
           >
-            {/* Crosshair guides */}
             <div className="absolute inset-4 rounded-full border border-dashed border-amber-200/20 pointer-events-none" />
             <div
-              className={`w-14 h-14 rounded-full border-2 border-stone-900 shadow-lg pointer-events-none transition-transform duration-75 ${
+              className={`w-13 h-13 rounded-full border-2 border-stone-900 shadow-lg pointer-events-none transition-transform duration-75 ${
                 joyKnob.active ? 'bg-amber-400 scale-105' : 'bg-amber-300/90'
               }`}
               style={{
                 transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
               }}
             >
-              <div className="w-5 h-5 rounded-full bg-white/45 m-2" />
+              <div className="w-4.5 h-4.5 rounded-full bg-white/45 m-2" />
             </div>
           </div>
           <span className="mt-1 text-[10px] font-bold text-amber-100/80">Di chuyển</span>
         </div>
 
-        {/* Right Action Buttons Cluster (Thumb Arc) */}
-        <div className="relative flex items-end gap-3 pb-1">
-          {/* Dodge Button */}
-          <div className="flex flex-col items-center mb-2">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                soundEngine.unlock();
-                queuedActionsRef.current.dodge = true;
-              }}
-              className={`relative w-15 h-15 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex flex-col items-center justify-center active:translate-y-0.5 transition-all no-touch-scroll ${
-                dodgeReady
-                  ? 'bg-sky-400 text-stone-950'
-                  : 'bg-stone-700 text-stone-300 opacity-80'
-              }`}
-              aria-label="Né tránh"
-            >
-              <Wind className="w-6 h-6" />
-              {!dodgeReady && (
-                <span className="absolute inset-0 rounded-full bg-stone-950/65 flex items-center justify-center text-xs font-extrabold text-white tabular-nums">
-                  {hud.dodgeCooldown.toFixed(1)}
-                </span>
-              )}
-            </button>
-            <span className="mt-1 text-[10px] font-bold text-sky-200">Né</span>
+        {/* Right Combat Controls: 3 Special Skills Row + Dodge & Attack Row */}
+        <div className="flex flex-col items-end gap-2 pb-0.5">
+          {/* Top Arc: 3 Special Skill Buttons */}
+          <div className="flex items-center gap-2">
+            {hud.skills.map((slot, idx) => {
+              const def = COMBAT_SKILLS[slot.id];
+              const onCooldown = slot.cooldown > 0;
+              const noCharges = slot.chargesRemaining !== null && slot.chargesRemaining <= 0;
+              const lowEnergy = hud.playerEnergy < slot.energyCost;
+              const ready = !onCooldown && !noCharges && !lowEnergy;
+
+              return (
+                <div key={slot.id} className="flex flex-col items-center">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      soundEngine.unlock();
+                      queuedActionsRef.current.skillSlot = idx;
+                    }}
+                    aria-label={`${def.name} (${def.energyCost} năng lượng)`}
+                    className={`relative w-13 h-13 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 transition-all no-touch-scroll touch-none ${
+                      ready
+                        ? 'text-stone-950 ring-2 ring-white/75 brightness-105'
+                        : 'bg-stone-800/90 text-stone-400 opacity-65'
+                    }`}
+                    style={ready ? {backgroundColor: def.accentColor} : undefined}
+                  >
+                    <CombatSkillIcon skillId={slot.id} className="w-5.5 h-5.5" />
+
+                    {/* Circular SVG Cooldown Ring */}
+                    <CooldownCircle
+                      remaining={slot.cooldown}
+                      total={slot.cooldownMax}
+                      size={52}
+                    />
+
+                    {onCooldown && (
+                      <span className="absolute inset-0 rounded-full bg-stone-950/65 flex items-center justify-center text-[11px] font-extrabold text-white tabular-nums">
+                        {slot.cooldown.toFixed(1)}
+                      </span>
+                    )}
+
+                    {/* Energy Cost Corner Tag */}
+                    {!onCooldown && (
+                      <span
+                        className={`absolute -bottom-1 -right-1 px-1 rounded-md text-[9px] font-extrabold border border-stone-900 tabular-nums ${
+                          lowEnergy ? 'bg-rose-600 text-white' : 'bg-stone-900 text-amber-300'
+                        }`}
+                      >
+                        {slot.energyCost}
+                      </span>
+                    )}
+
+                    {/* Remaining Charges (e.g. Healing Aura 2/2) */}
+                    {slot.chargesRemaining !== null && (
+                      <span className="absolute -top-1 -left-1 px-1 rounded-md bg-emerald-500 text-stone-950 text-[9px] font-extrabold border border-stone-900 tabular-nums">
+                        {slot.chargesRemaining}
+                      </span>
+                    )}
+                  </button>
+                  <span className="mt-0.5 text-[9px] font-extrabold text-amber-100/90 max-w-[56px] truncate">
+                    {def.name}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
-          {/* Special Skill Button */}
-          <div className="flex flex-col items-center mb-7">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                soundEngine.unlock();
-                queuedActionsRef.current.skill = true;
-              }}
-              className={`relative w-17 h-17 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex flex-col items-center justify-center active:translate-y-0.5 transition-all no-touch-scroll ${
-                skillReady
-                  ? 'bg-gradient-to-br from-amber-300 to-orange-500 text-stone-950 ring-4 ring-amber-300/40'
-                  : 'bg-stone-800 text-stone-400'
-              }`}
-              aria-label={`Kỹ năng: ${playerRooster.skill.name}`}
-            >
-              <Sparkles className="w-7 h-7" />
-              {hud.skillCooldown > 0 ? (
-                <span className="absolute inset-0 rounded-full bg-stone-950/70 flex items-center justify-center text-xs font-extrabold text-white tabular-nums">
-                  {hud.skillCooldown.toFixed(1)}
-                </span>
-              ) : hud.playerEnergy < hud.skillCost ? (
-                <span className="text-[10px] font-extrabold tabular-nums">
-                  {Math.floor(hud.playerEnergy)}/{hud.skillCost}
-                </span>
-              ) : null}
-            </button>
-            <span className="mt-1 text-[10px] font-bold text-amber-300">Kỹ năng</span>
-          </div>
+          {/* Bottom Row: Dodge + Basic Attack */}
+          <div className="flex items-end gap-3">
+            <div className="flex flex-col items-center">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  soundEngine.unlock();
+                  queuedActionsRef.current.dodge = true;
+                }}
+                className={`relative w-14 h-14 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 transition-all no-touch-scroll touch-none ${
+                  dodgeReady
+                    ? 'bg-sky-400 text-stone-950'
+                    : 'bg-stone-700 text-stone-300 opacity-75'
+                }`}
+                aria-label="Né tránh"
+              >
+                <Wind className="w-6 h-6" />
+                <CooldownCircle
+                  remaining={hud.dodgeCooldown}
+                  total={hud.dodgeCooldownMax}
+                  size={56}
+                />
+                {!dodgeReady && (
+                  <span className="absolute inset-0 rounded-full bg-stone-950/60 flex items-center justify-center text-xs font-extrabold text-white tabular-nums">
+                    {hud.dodgeCooldown.toFixed(1)}
+                  </span>
+                )}
+              </button>
+              <span className="mt-0.5 text-[10px] font-bold text-sky-200">Né</span>
+            </div>
 
-          {/* Basic Attack Button */}
-          <div className="flex flex-col items-center">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                soundEngine.unlock();
-                queuedActionsRef.current.attack = true;
-              }}
-              className="w-20 h-20 rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-white border-3 border-stone-900 shadow-[0_4px_0_#1c1917] flex flex-col items-center justify-center active:translate-y-1 active:scale-95 transition-all no-touch-scroll"
-              aria-label="Đánh thường"
-            >
-              <Swords className="w-8 h-8" />
-            </button>
-            <span className="mt-1 text-[11px] font-extrabold text-rose-200">Đánh</span>
+            <div className="flex flex-col items-center">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  soundEngine.unlock();
+                  queuedActionsRef.current.attack = true;
+                }}
+                className="w-18 h-18 rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-white border-3 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center active:translate-y-1 active:scale-95 transition-all no-touch-scroll touch-none"
+                aria-label="Đánh thường"
+              >
+                <Swords className="w-8 h-8" />
+              </button>
+              <span className="mt-0.5 text-[10px] font-extrabold text-rose-200">Đánh</span>
+            </div>
           </div>
         </div>
       </div>
@@ -628,7 +717,6 @@ export function ArenaScreen({
               {tier.name} · {playerRooster.name} vs {enemyRooster.name}
             </p>
 
-            {/* Quick Audio Toggles */}
             <div className="grid grid-cols-2 gap-2 mb-4">
               <button
                 type="button"
@@ -727,7 +815,6 @@ export function ArenaScreen({
               </div>
             </div>
 
-            {/* Rewards Row */}
             <div className="grid grid-cols-2 gap-2.5 mb-3">
               <div className="rounded-2xl bg-amber-100 border border-amber-300 p-2.5 text-center">
                 <div className="text-[11px] font-bold text-amber-800">Xu Nhận Được</div>
@@ -749,7 +836,6 @@ export function ArenaScreen({
               </div>
             )}
 
-            {/* Match Statistics */}
             <div className="rounded-2xl bg-white/70 border border-amber-200 p-3 mb-4 text-xs space-y-1.5">
               <div className="flex justify-between">
                 <span className="text-stone-600">Sát thương gây ra</span>

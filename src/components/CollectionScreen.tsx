@@ -84,6 +84,7 @@ export function CollectionScreen({
           <StatBars
             roosterId={inspected.id}
             upgrades={progress.upgrades[inspected.id]}
+            skillTree={progress.skillTrees[inspected.id]}
             compact={true}
           />
 

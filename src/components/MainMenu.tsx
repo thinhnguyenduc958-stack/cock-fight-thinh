@@ -1,18 +1,23 @@
+import {useState} from 'react';
 import {
   BookOpen,
   Coins,
+  Download,
   ListChecks,
   Play,
   Settings,
   ShoppingBag,
+  Sparkles,
   Swords,
   Trophy,
   Users,
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {getClaimableMissionsCount, getXpForNextLevel} from '../data/progression';
-import {ARENA_TIERS, ROOSTER_MAP} from '../data/roosters';
+import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP} from '../data/roosters';
+import {usePWAInstall} from '../hooks/usePWAInstall';
 import {PlayerProgress, ScreenId} from '../types/game';
+import {DownloadModal} from './DownloadModal';
 import {RoosterPreview} from './RoosterPreview';
 
 interface MainMenuProps {
@@ -28,6 +33,9 @@ export function MainMenu({
   onSelectTier,
   onStartBattle,
 }: MainMenuProps) {
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const {isInstallable, isInstalled, platform, isEmbedded, triggerInstall} = usePWAInstall();
+
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId];
   const selectedTier =
     ARENA_TIERS.find((t) => t.id === progress.selectedTierId) || ARENA_TIERS[0];
@@ -56,18 +64,18 @@ export function MainMenu({
   ];
 
   return (
-    <div className="flex flex-col w-full h-full bg-gradient-to-b from-[#fef3c7] via-[#fde68a] to-[#fcd34d] text-stone-900 overflow-hidden">
-      {/* Top Status Strip (Compact <= 12%) */}
-      <header className="px-4 pt-safe pb-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div className="relative flex flex-col w-full h-full bg-gradient-to-b from-[#fef3c7] via-[#fde68a] to-[#fcd34d] text-stone-900 overflow-hidden">
+      {/* Top Status Strip */}
+      <header className="px-4 pt-safe pb-1.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-amber-500 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center font-display text-lg font-extrabold text-white shrink-0">
             Lv.{progress.level}
           </div>
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-stone-800 truncate">
-              Thắng {progress.career.totalWins} / {progress.career.totalMatches} trận
+              Thắng {progress.career.totalWins}/{progress.career.totalMatches} trận
             </div>
-            <div className="w-28 h-2 bg-stone-900/15 rounded-full overflow-hidden mt-0.5">
+            <div className="w-24 h-2 bg-stone-900/15 rounded-full overflow-hidden mt-0.5">
               <div
                 className="h-full bg-emerald-600 transition-[width] duration-300"
                 style={{width: `${xpPct}%`}}
@@ -94,9 +102,9 @@ export function MainMenu({
       {/* Main Scrollable Center Stage */}
       <main className="flex-1 flex flex-col justify-between px-4 py-1 menu-scroll min-h-0">
         {/* Game Logo Emblem */}
-        <div className="text-center pt-1">
-          <div className="inline-flex items-center justify-center gap-2 mb-0.5">
-            <svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true">
+        <div className="text-center pt-0.5">
+          <div className="inline-flex items-center justify-center gap-2">
+            <svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true">
               <circle cx="32" cy="34" r="24" fill="#EA580C" stroke="#1C1917" strokeWidth="4" />
               <path
                 d="M22 14 C24 6, 30 6, 32 13 C35 5, 42 7, 41 16"
@@ -109,19 +117,19 @@ export function MainMenu({
               <circle cx="39" cy="28" r="5" fill="#FFFFFF" stroke="#1C1917" strokeWidth="2.5" />
               <circle cx="40.5" cy="28" r="2.2" fill="#1C1917" />
             </svg>
-            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-stone-900 drop-shadow-[0_2px_0_rgba(255,255,255,0.7)]">
+            <h1 className="font-display text-3xl font-extrabold tracking-tight text-stone-900 drop-shadow-[0_2px_0_rgba(255,255,255,0.7)]">
               ROOSTER ARENA
             </h1>
           </div>
-          <p className="text-xs font-extrabold tracking-wide text-orange-800">
+          <p className="text-[11px] font-extrabold tracking-wide text-orange-800">
             ĐẤU TRƯỜNG GÀ CHIẾN
           </p>
         </div>
 
         {/* Active Rooster Spotlight Card */}
-        <section className="my-2 rounded-3xl bg-[#FFFBEB] border-3 border-stone-900 shadow-[0_5px_0_#1c1917] p-3.5 flex items-center gap-3">
-          <div className="relative w-24 h-24 rounded-2xl bg-gradient-to-br from-amber-100 to-orange-100 border-2 border-amber-300 flex items-center justify-center shrink-0">
-            <RoosterPreview rooster={selectedRooster} size={88} animate={true} />
+        <section className="my-1.5 rounded-3xl bg-[#FFFBEB] border-3 border-stone-900 shadow-[0_4px_0_#1c1917] p-3 flex items-center gap-3">
+          <div className="relative w-22 h-22 rounded-2xl bg-gradient-to-br from-amber-100 to-orange-100 border-2 border-amber-300 flex items-center justify-center shrink-0">
+            <RoosterPreview rooster={selectedRooster} size={80} animate={true} />
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[11px] font-bold text-orange-700">
@@ -130,8 +138,11 @@ export function MainMenu({
             <h2 className="font-display text-xl font-extrabold text-stone-900 truncate">
               {selectedRooster.name}
             </h2>
-            <p className="text-xs text-stone-600 line-clamp-2 mt-0.5">
-              Tuyệt kỹ: <strong className="text-stone-900">{selectedRooster.skill.name}</strong>
+            <p className="text-[11px] text-stone-600 truncate mt-0.5">
+              Kỹ năng:{' '}
+              <strong className="text-stone-900">
+                {selectedRooster.combatSkills.map((id) => COMBAT_SKILLS[id].name).join(' · ')}
+              </strong>
             </p>
             <button
               type="button"
@@ -139,16 +150,45 @@ export function MainMenu({
                 soundEngine.playClick();
                 onNavigate('ROOSTER_SELECT');
               }}
-              className="mt-2 inline-flex items-center gap-1 text-xs font-extrabold text-sky-700 hover:text-sky-900"
+              className="mt-1.5 inline-flex items-center gap-1 text-xs font-extrabold text-sky-700 hover:text-sky-900"
             >
               <span>Đổi chiến kê →</span>
             </button>
           </div>
         </section>
 
+        {/* Action Strip: SKILL UPGRADE + DOWNLOAD GAME (if not installed) */}
+        <section className={`grid gap-2 my-1 ${!isInstalled ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              onNavigate('SKILL_UPGRADE');
+            }}
+            className="py-2.5 px-3 rounded-2xl bg-gradient-to-b from-amber-300 to-orange-400 text-stone-950 border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1.5 font-display text-sm font-extrabold active:translate-y-0.5"
+          >
+            <Sparkles className="w-4.5 h-4.5 shrink-0" />
+            <span className="truncate">SKILL UPGRADE</span>
+          </button>
+
+          {!isInstalled && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setShowDownloadModal(true);
+              }}
+              className="py-2.5 px-3 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 text-white border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1.5 font-display text-sm font-extrabold active:translate-y-0.5"
+            >
+              <Download className="w-4.5 h-4.5 shrink-0" />
+              <span className="truncate">DOWNLOAD GAME</span>
+            </button>
+          )}
+        </section>
+
         {/* Arena Difficulty Tier Selector */}
         <section className="my-1">
-          <div className="flex items-center justify-between text-xs font-extrabold text-stone-700 mb-1.5">
+          <div className="flex items-center justify-between text-xs font-extrabold text-stone-700 mb-1">
             <span className="flex items-center gap-1">
               <Trophy className="w-3.5 h-3.5 text-amber-700" />
               Chọn Sân Đấu AI
@@ -157,7 +197,7 @@ export function MainMenu({
               Thưởng: +{selectedTier.rewardCoins} xu
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-1.5">
             {ARENA_TIERS.map((t) => {
               const active = t.id === selectedTier.id;
               return (
@@ -168,7 +208,7 @@ export function MainMenu({
                     soundEngine.playClick();
                     onSelectTier(t.id);
                   }}
-                  className={`text-left px-3 py-2 rounded-2xl border-2 transition-all ${
+                  className={`text-left px-3 py-1.5 rounded-2xl border-2 transition-all ${
                     active
                       ? 'bg-orange-500 text-white border-stone-900 shadow-[0_3px_0_#1c1917]'
                       : 'bg-white/80 text-stone-800 border-amber-300 hover:bg-white'
@@ -191,7 +231,7 @@ export function MainMenu({
         </section>
 
         {/* Primary Play CTA in Natural Thumb Zone */}
-        <div className="pt-2 pb-1">
+        <div className="pt-1.5 pb-1">
           <button
             type="button"
             onClick={() => {
@@ -199,7 +239,7 @@ export function MainMenu({
               soundEngine.playClick();
               onStartBattle();
             }}
-            className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all"
+            className="w-full py-3 px-6 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all"
           >
             <Swords className="w-7 h-7" />
             <span>CHIẾN NGAY</span>
@@ -226,7 +266,9 @@ export function MainMenu({
                 }}
                 className="relative flex flex-col items-center justify-center py-2 px-1 rounded-xl hover:bg-amber-100/70 active:scale-95 transition-transform min-h-[54px]"
               >
-                <div className={`w-9 h-9 rounded-xl ${item.accent} flex items-center justify-center border border-stone-900/15`}>
+                <div
+                  className={`w-9 h-9 rounded-xl ${item.accent} flex items-center justify-center border border-stone-900/15`}
+                >
                   <Icon className="w-4.5 h-4.5" />
                 </div>
                 <span className="mt-1 text-[10px] font-extrabold text-stone-800 whitespace-nowrap">
@@ -242,6 +284,17 @@ export function MainMenu({
           })}
         </div>
       </nav>
+
+      {/* PWA Download & Install Guide Modal */}
+      <DownloadModal
+        open={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        isInstallable={isInstallable}
+        isInstalled={isInstalled}
+        platform={platform}
+        isEmbedded={isEmbedded}
+        onTriggerInstall={triggerInstall}
+      />
     </div>
   );
 }

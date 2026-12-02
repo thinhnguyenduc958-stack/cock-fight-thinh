@@ -2,6 +2,7 @@ export type ScreenId =
   | 'MENU'
   | 'PLAY'
   | 'ROOSTER_SELECT'
+  | 'SKILL_UPGRADE'
   | 'SHOP'
   | 'COLLECTION'
   | 'MISSIONS'
@@ -22,6 +23,32 @@ export type AIState =
 export type RoosterId = 'pyro' | 'volt' | 'iron' | 'gale' | 'shadow' | 'solar';
 
 export type StatKey = 'power' | 'speed' | 'defense' | 'energy';
+
+export type SkillStatKey =
+  | 'attack'
+  | 'defense'
+  | 'speed'
+  | 'stamina'
+  | 'critical'
+  | 'recovery';
+
+export type CombatSkillId =
+  | 'FIRE_DASH'
+  | 'THUNDER_STRIKE'
+  | 'IRON_SHIELD'
+  | 'WIND_SPIN'
+  | 'HEALING_AURA';
+
+export interface CombatSkillDef {
+  id: CombatSkillId;
+  codeName: string;
+  name: string;
+  description: string;
+  energyCost: number;
+  cooldown: number;
+  maxCharges?: number;
+  accentColor: string;
+}
 
 export interface RoosterStats {
   power: number;   // 10-30 base attack damage
@@ -68,6 +95,7 @@ export interface RoosterDefinition {
   combStyle: 'flame' | 'lightning' | 'horned' | 'crest' | 'crescent' | 'crown';
   baseStats: RoosterStats;
   skill: RoosterSkill;
+  combatSkills: [CombatSkillId, CombatSkillId, CombatSkillId];
 }
 
 export interface ArenaTier {
@@ -85,11 +113,13 @@ export interface ArenaTier {
 }
 
 export interface RoosterUpgrades {
-  power: number;   // 0..5
+  power: number;   // 0..5 legacy mirror
   speed: number;   // 0..5
   defense: number; // 0..5
   energy: number;  // 0..5
 }
+
+export type RoosterSkillTree = Record<SkillStatKey, number>; // each 0..10
 
 export interface GameSettings {
   musicVolume: number; // 0..1
@@ -120,6 +150,7 @@ export interface CareerStats {
 }
 
 export interface PlayerProgress {
+  schemaVersion: number;
   coins: number;
   xp: number;
   level: number;
@@ -127,6 +158,9 @@ export interface PlayerProgress {
   selectedTierId: string;
   unlockedRoosters: RoosterId[];
   upgrades: Record<RoosterId, RoosterUpgrades>;
+  skillTrees: Record<RoosterId, RoosterSkillTree>;
+  unlockedSkills: Record<RoosterId, CombatSkillId[]>;
+  skillLevels: Record<RoosterId, Partial<Record<CombatSkillId, number>>>;
   settings: GameSettings;
   daily: DailyMissionProgress;
   career: CareerStats;
@@ -151,6 +185,16 @@ export interface AchievementDef {
   checkValue: (progress: PlayerProgress) => number;
 }
 
+export interface SkillSlotRuntime {
+  id: CombatSkillId;
+  cooldown: number;
+  cooldownMax: number;
+  energyCost: number;
+  chargesRemaining: number | null;
+  maxCharges: number | null;
+  level: number;
+}
+
 export interface Fighter {
   id: 'player' | 'enemy';
   rooster: RoosterDefinition;
@@ -169,6 +213,7 @@ export interface Fighter {
     moveSpeed: number;
     damageReduction: number;
     energyRegen: number;
+    critChance: number;
   };
   // Combat timers (seconds)
   attackCooldown: number;
@@ -185,9 +230,14 @@ export interface Fighter {
   dodgeDirX: number;
   dodgeDirY: number;
 
-  skillCooldown: number;
-  skillCooldownMax: number;
+  // 3 Special Combat Skills per fighter
+  skills: SkillSlotRuntime[];
   skillAnimTimer: number;
+  fireDashTimer: number;
+  fireDashDirX: number;
+  fireDashDirY: number;
+  fireDashHasHit: boolean;
+  healingAuraTimer: number;
 
   shieldTimer: number;
   speedBoostTimer: number;
@@ -250,6 +300,16 @@ export interface ShockwaveEffect {
   life: number;
   maxLife: number;
   lineWidth: number;
+}
+
+export interface LightningBoltEffect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
 }
 
 export interface MatchStats {
