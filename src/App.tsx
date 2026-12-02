@@ -13,16 +13,21 @@ import {
   ACHIEVEMENTS,
   applyMatchOutcome,
   applyXpAndCoins,
+  createPlayerProfile,
   DAILY_MISSIONS,
+  deletePlayerProfile,
   getCombatSkillUpgradeCost,
   getSkillTreeUpgradeCost,
   getUpgradeCost,
+  listPlayerProfiles,
   loadProgress,
   MAX_COMBAT_SKILL_LEVEL,
   MAX_SKILL_TREE_LEVEL,
   MAX_UPGRADE_LEVEL,
+  renamePlayerProfile,
   resetProgress,
   saveProgress,
+  switchActivePlayer,
 } from './data/progression';
 import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP} from './data/roosters';
 import {useOnlineStatus} from './hooks/usePWAInstall';
@@ -30,6 +35,7 @@ import {
   CombatSkillId,
   GameSettings,
   MatchResult,
+  PlayerProfileSummary,
   PlayerProgress,
   RoosterId,
   ScreenId,
@@ -88,7 +94,12 @@ class GameErrorBoundary extends Component<{children: React.ReactNode}, ErrorBoun
 
 function AppContent() {
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
+  const [profiles, setProfiles] = useState<PlayerProfileSummary[]>(() => listPlayerProfiles());
   const navigate = useNavigate();
+
+  const refreshProfiles = useCallback(() => {
+    setProfiles(listPlayerProfiles());
+  }, []);
 
   const navigateScreen = useCallback(
     (screenId: ScreenId) => {
@@ -101,13 +112,17 @@ function AppContent() {
     soundEngine.applySettings(progress.settings);
   }, [progress.settings]);
 
-  const updateAndSave = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
-    setProgress((prev) => {
-      const next = updater(prev);
-      saveProgress(next);
-      return next;
-    });
-  }, []);
+  const updateAndSave = useCallback(
+    (updater: (prev: PlayerProgress) => PlayerProgress) => {
+      setProgress((prev) => {
+        const next = updater(prev);
+        saveProgress(next);
+        return next;
+      });
+      refreshProfiles();
+    },
+    [refreshProfiles]
+  );
 
   const handleSelectRooster = useCallback(
     (id: RoosterId) => {
@@ -139,9 +154,10 @@ function AppContent() {
       };
       saveProgress(next);
       setProgress(next);
+      refreshProfiles();
       return true;
     },
-    [progress]
+    [progress, refreshProfiles]
   );
 
   const isOnline = useOnlineStatus();
@@ -186,9 +202,10 @@ function AppContent() {
       };
       saveProgress(next);
       setProgress(next);
+      refreshProfiles();
       return true;
     },
-    [progress]
+    [progress, refreshProfiles]
   );
 
   const handleUpgradeSkillStat = useCallback(
@@ -212,9 +229,10 @@ function AppContent() {
       };
       saveProgress(next);
       setProgress(next);
+      refreshProfiles();
       return true;
     },
-    [progress]
+    [progress, refreshProfiles]
   );
 
   const handleUpgradeCombatSkill = useCallback(
@@ -247,9 +265,10 @@ function AppContent() {
       };
       saveProgress(next);
       setProgress(next);
+      refreshProfiles();
       return true;
     },
-    [progress]
+    [progress, refreshProfiles]
   );
 
   const handleClaimDaily = useCallback(
@@ -311,17 +330,61 @@ function AppContent() {
   );
 
   const handleResetProgress = useCallback(() => {
-    const fresh = resetProgress();
+    const fresh = resetProgress(progress);
     setProgress(fresh);
-  }, []);
+    refreshProfiles();
+  }, [progress, refreshProfiles]);
+
+  const handleCreateProfile = useCallback(
+    (username: string) => {
+      const created = createPlayerProfile(username);
+      setProgress(created);
+      refreshProfiles();
+    },
+    [refreshProfiles]
+  );
+
+  const handleSwitchProfile = useCallback(
+    (playerId: string) => {
+      const loaded = switchActivePlayer(playerId);
+      if (loaded) {
+        setProgress(loaded);
+        refreshProfiles();
+      }
+    },
+    [refreshProfiles]
+  );
+
+  const handleRenameProfile = useCallback(
+    (newUsername: string) => {
+      const updated = renamePlayerProfile(progress, newUsername);
+      setProgress(updated);
+      refreshProfiles();
+    },
+    [progress, refreshProfiles]
+  );
+
+  const handleDeleteProfile = useCallback(
+    (playerId: string) => {
+      const res = deletePlayerProfile(playerId, progress.id);
+      if (res.deleted) {
+        if (res.nextActive) {
+          setProgress(res.nextActive);
+        }
+        refreshProfiles();
+      }
+    },
+    [progress.id, refreshProfiles]
+  );
 
   const handleMatchFinish = useCallback(
     (rawResult: Omit<MatchResult, 'leveledUp' | 'newLevel'>): MatchResult => {
       const {next, finalResult} = applyMatchOutcome(progress, rawResult);
       setProgress(next);
+      refreshProfiles();
       return finalResult;
     },
-    [progress]
+    [progress, refreshProfiles]
   );
 
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
@@ -339,9 +402,14 @@ function AppContent() {
               element={
                 <MainMenu
                   progress={progress}
+                  profiles={profiles}
                   onNavigate={navigateScreen}
                   onSelectTier={handleSelectTier}
                   onStartBattle={() => navigateScreen('PLAY')}
+                  onCreateProfile={handleCreateProfile}
+                  onSwitchProfile={handleSwitchProfile}
+                  onRenameProfile={handleRenameProfile}
+                  onDeleteProfile={handleDeleteProfile}
                 />
               }
             />
@@ -407,9 +475,14 @@ function AppContent() {
               path="/settings"
               element={
                 <SettingsScreen
-                  settings={progress.settings}
+                  progress={progress}
+                  profiles={profiles}
                   onUpdateSettings={handleUpdateSettings}
                   onResetProgress={handleResetProgress}
+                  onCreateProfile={handleCreateProfile}
+                  onSwitchProfile={handleSwitchProfile}
+                  onRenameProfile={handleRenameProfile}
+                  onDeleteProfile={handleDeleteProfile}
                   onBack={() => navigateScreen('MENU')}
                 />
               }

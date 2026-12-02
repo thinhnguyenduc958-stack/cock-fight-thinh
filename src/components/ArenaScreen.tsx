@@ -354,6 +354,8 @@ export function ArenaScreen({
               stats: {...world.stats},
               tierName: tier.name,
               enemyRoosterName: world.enemy.rooster.name,
+              playerRoosterId: world.player.rooster.id,
+              enemyRoosterId: world.enemy.rooster.id,
             });
             setMatchResult(finalized);
           }

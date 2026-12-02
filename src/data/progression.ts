@@ -1,8 +1,10 @@
 import {
   AchievementDef,
   CombatSkillId,
+  MatchHistoryEntry,
   MatchResult,
   MissionDef,
+  PlayerProfileSummary,
   PlayerProgress,
   RoosterId,
   RoosterSkillTree,
@@ -12,8 +14,12 @@ import {
 } from '../types/game';
 import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP, ROOSTERS} from './roosters';
 
-const STORAGE_KEY = 'rooster_arena_save_v1';
-const CURRENT_SCHEMA_VERSION = 2;
+const LEGACY_STORAGE_KEY = 'rooster_arena_save_v1';
+export const ACTIVE_PLAYER_KEY = 'rooster_arena_active_player_id';
+export const PROFILES_INDEX_KEY = 'rooster_arena_profiles_index';
+export const PLAYER_DATA_PREFIX = 'rooster_arena_player_';
+const CURRENT_SCHEMA_VERSION = 3;
+const MAX_MATCH_HISTORY = 30;
 
 export const MAX_UPGRADE_LEVEL = 5;
 export const MAX_SKILL_TREE_LEVEL = 10;
@@ -213,9 +219,32 @@ function createDefaultSkillLevels(): Record<RoosterId, Partial<Record<CombatSkil
   return map;
 }
 
-export function createDefaultProgress(): PlayerProgress {
+export function generatePlayerId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `plr_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  const timePart = Date.now().toString(36);
+  const randPart = Math.random().toString(36).slice(2, 8);
+  return `plr_${timePart}_${randPart}`;
+}
+
+export function getPlayerStorageKey(playerId: string): string {
+  return `${PLAYER_DATA_PREFIX}${playerId}`;
+}
+
+function sanitizeUsername(name: string | undefined, fallback = 'Chiến Kê 1'): string {
+  const trimmed = (name || '').trim().replace(/\s+/g, ' ').slice(0, 24);
+  return trimmed || fallback;
+}
+
+export function createDefaultProgress(
+  id: string = generatePlayerId(),
+  username = 'Chiến Kê 1'
+): PlayerProgress {
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    id,
+    username: sanitizeUsername(username),
     coins: 250,
     xp: 0,
     level: 1,
@@ -251,6 +280,7 @@ export function createDefaultProgress(): PlayerProgress {
       flawlessWins: 0,
       claimedAchievements: [],
     },
+    matchHistory: [],
   };
 }
 
@@ -260,185 +290,414 @@ function clampInt(val: unknown, min: number, max: number, fallback = min): numbe
   return Math.min(max, Math.max(min, Math.floor(num)));
 }
 
-export function loadProgress(): PlayerProgress {
-  const fallback = createDefaultProgress();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
-    const today = getTodayKey();
+function normalizeMatchHistory(rawList: unknown): MatchHistoryEntry[] {
+  if (!Array.isArray(rawList)) return [];
+  const valid: MatchHistoryEntry[] = [];
+  for (const item of rawList.slice(0, MAX_MATCH_HISTORY)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<MatchHistoryEntry>;
+    const playerRoosterId =
+      rec.playerRoosterId && ROOSTER_MAP[rec.playerRoosterId] ? rec.playerRoosterId : 'pyro';
+    const enemyRoosterId =
+      rec.enemyRoosterId && ROOSTER_MAP[rec.enemyRoosterId] ? rec.enemyRoosterId : 'volt';
+    valid.push({
+      id: typeof rec.id === 'string' && rec.id ? rec.id : `m_${valid.length}_${Date.now()}`,
+      playedAt: typeof rec.playedAt === 'string' && rec.playedAt ? rec.playedAt : new Date().toISOString(),
+      tierName: typeof rec.tierName === 'string' && rec.tierName ? rec.tierName : 'Sân Vườn Tập Sự',
+      playerRoosterId,
+      enemyRoosterId,
+      enemyRoosterName:
+        typeof rec.enemyRoosterName === 'string' && rec.enemyRoosterName
+          ? rec.enemyRoosterName
+          : ROOSTER_MAP[enemyRoosterId].name,
+      victory: Boolean(rec.victory),
+      damageDealt: Math.max(0, Math.round(Number(rec.damageDealt) || 0)),
+      hitsLanded: Math.max(0, Math.round(Number(rec.hitsLanded) || 0)),
+      coinsEarned: Math.max(0, Math.round(Number(rec.coinsEarned) || 0)),
+      xpEarned: Math.max(0, Math.round(Number(rec.xpEarned) || 0)),
+      durationSec: Math.max(0, Math.round(Number(rec.durationSec) || 0)),
+    });
+  }
+  return valid;
+}
 
-    const upgrades = createEmptyUpgrades();
-    if (parsed.upgrades) {
-      for (const r of ROOSTERS) {
-        const u = parsed.upgrades[r.id];
-        if (u) {
-          upgrades[r.id] = {
-            power: clampInt(u.power, 0, MAX_UPGRADE_LEVEL, 0),
-            speed: clampInt(u.speed, 0, MAX_UPGRADE_LEVEL, 0),
-            defense: clampInt(u.defense, 0, MAX_UPGRADE_LEVEL, 0),
-            energy: clampInt(u.energy, 0, MAX_UPGRADE_LEVEL, 0),
-          };
-        }
-      }
-    }
+function normalizeProgress(
+  parsed: Partial<PlayerProgress>,
+  idOverride?: string,
+  usernameFallback = 'Chiến Kê 1'
+): PlayerProgress {
+  const targetId =
+    typeof idOverride === 'string' && idOverride.trim()
+      ? idOverride.trim()
+      : typeof parsed.id === 'string' && parsed.id.trim()
+        ? parsed.id.trim()
+        : generatePlayerId();
+  const fallback = createDefaultProgress(targetId, usernameFallback);
+  const today = getTodayKey();
 
-    // Migrate v1 4-stat upgrades into v2 6-stat skillTrees seamlessly without losing progress
-    const skillTrees = createEmptySkillTrees();
+  const upgrades = createEmptyUpgrades();
+  if (parsed.upgrades) {
     for (const r of ROOSTERS) {
-      const savedTree = parsed.skillTrees?.[r.id];
-      const legacy = upgrades[r.id];
-      if (savedTree) {
-        skillTrees[r.id] = {
-          attack: clampInt(savedTree.attack, 0, MAX_SKILL_TREE_LEVEL, 0),
-          defense: clampInt(savedTree.defense, 0, MAX_SKILL_TREE_LEVEL, 0),
-          speed: clampInt(savedTree.speed, 0, MAX_SKILL_TREE_LEVEL, 0),
-          stamina: clampInt(savedTree.stamina, 0, MAX_SKILL_TREE_LEVEL, 0),
-          critical: clampInt(savedTree.critical, 0, MAX_SKILL_TREE_LEVEL, 0),
-          recovery: clampInt(savedTree.recovery, 0, MAX_SKILL_TREE_LEVEL, 0),
-        };
-      } else {
-        skillTrees[r.id] = {
-          attack: clampInt(legacy.power * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
-          defense: clampInt(legacy.defense * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
-          speed: clampInt(legacy.speed * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
-          stamina: clampInt(legacy.energy * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
-          critical: 0,
-          recovery: clampInt(legacy.energy, 0, MAX_SKILL_TREE_LEVEL, 0),
+      const u = parsed.upgrades[r.id];
+      if (u) {
+        upgrades[r.id] = {
+          power: clampInt(u.power, 0, MAX_UPGRADE_LEVEL, 0),
+          speed: clampInt(u.speed, 0, MAX_UPGRADE_LEVEL, 0),
+          defense: clampInt(u.defense, 0, MAX_UPGRADE_LEVEL, 0),
+          energy: clampInt(u.energy, 0, MAX_UPGRADE_LEVEL, 0),
         };
       }
     }
+  }
 
-    const unlockedSkills = createDefaultUnlockedSkills();
-    if (parsed.unlockedSkills) {
-      for (const r of ROOSTERS) {
-        const list = parsed.unlockedSkills[r.id];
-        if (Array.isArray(list)) {
-          const valid = list.filter((s): s is CombatSkillId => Boolean(COMBAT_SKILLS[s as CombatSkillId]));
-          for (const required of r.combatSkills) {
-            if (!valid.includes(required)) valid.push(required);
-          }
-          unlockedSkills[r.id] = valid;
+  // Migrate v1 4-stat upgrades into v2+ 6-stat skillTrees seamlessly without losing progress
+  const skillTrees = createEmptySkillTrees();
+  for (const r of ROOSTERS) {
+    const savedTree = parsed.skillTrees?.[r.id];
+    const legacy = upgrades[r.id];
+    if (savedTree) {
+      skillTrees[r.id] = {
+        attack: clampInt(savedTree.attack, 0, MAX_SKILL_TREE_LEVEL, 0),
+        defense: clampInt(savedTree.defense, 0, MAX_SKILL_TREE_LEVEL, 0),
+        speed: clampInt(savedTree.speed, 0, MAX_SKILL_TREE_LEVEL, 0),
+        stamina: clampInt(savedTree.stamina, 0, MAX_SKILL_TREE_LEVEL, 0),
+        critical: clampInt(savedTree.critical, 0, MAX_SKILL_TREE_LEVEL, 0),
+        recovery: clampInt(savedTree.recovery, 0, MAX_SKILL_TREE_LEVEL, 0),
+      };
+    } else {
+      skillTrees[r.id] = {
+        attack: clampInt(legacy.power * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+        defense: clampInt(legacy.defense * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+        speed: clampInt(legacy.speed * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+        stamina: clampInt(legacy.energy * 2, 0, MAX_SKILL_TREE_LEVEL, 0),
+        critical: 0,
+        recovery: clampInt(legacy.energy, 0, MAX_SKILL_TREE_LEVEL, 0),
+      };
+    }
+  }
+
+  const unlockedSkills = createDefaultUnlockedSkills();
+  if (parsed.unlockedSkills) {
+    for (const r of ROOSTERS) {
+      const list = parsed.unlockedSkills[r.id];
+      if (Array.isArray(list)) {
+        const valid = list.filter((s): s is CombatSkillId => Boolean(COMBAT_SKILLS[s as CombatSkillId]));
+        for (const required of r.combatSkills) {
+          if (!valid.includes(required)) valid.push(required);
+        }
+        unlockedSkills[r.id] = valid;
+      }
+    }
+  }
+
+  const skillLevels = createDefaultSkillLevels();
+  if (parsed.skillLevels) {
+    for (const r of ROOSTERS) {
+      const lvMap = parsed.skillLevels[r.id];
+      if (lvMap) {
+        for (const sid of r.combatSkills) {
+          skillLevels[r.id][sid] = clampInt(lvMap[sid], 1, MAX_COMBAT_SKILL_LEVEL, 1);
         }
       }
     }
+  }
 
-    const skillLevels = createDefaultSkillLevels();
-    if (parsed.skillLevels) {
-      for (const r of ROOSTERS) {
-        const lvMap = parsed.skillLevels[r.id];
-        if (lvMap) {
-          for (const sid of r.combatSkills) {
-            skillLevels[r.id][sid] = clampInt(lvMap[sid], 1, MAX_COMBAT_SKILL_LEVEL, 1);
+  const unlocked: RoosterId[] = Array.isArray(parsed.unlockedRoosters)
+    ? parsed.unlockedRoosters.filter((id): id is RoosterId => Boolean(ROOSTER_MAP[id as RoosterId]))
+    : ['pyro'];
+  if (!unlocked.includes('pyro')) unlocked.unshift('pyro');
+
+  const selectedRoosterId =
+    parsed.selectedRoosterId && unlocked.includes(parsed.selectedRoosterId)
+      ? parsed.selectedRoosterId
+      : 'pyro';
+
+  const selectedTierId =
+    parsed.selectedTierId && ARENA_TIERS.some((t) => t.id === parsed.selectedTierId)
+      ? parsed.selectedTierId
+      : 'rookie';
+
+  const dailyMatchesDate = parsed.daily?.dateKey === today;
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: targetId,
+    username: sanitizeUsername(parsed.username, usernameFallback),
+    coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : fallback.coins,
+    xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? Math.floor(parsed.xp) : fallback.xp,
+    level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : fallback.level,
+    selectedRoosterId,
+    selectedTierId,
+    unlockedRoosters: unlocked,
+    upgrades,
+    skillTrees,
+    unlockedSkills,
+    skillLevels,
+    settings: {
+      musicVolume:
+        typeof parsed.settings?.musicVolume === 'number'
+          ? Math.min(1, Math.max(0, parsed.settings.musicVolume))
+          : fallback.settings.musicVolume,
+      sfxVolume:
+        typeof parsed.settings?.sfxVolume === 'number'
+          ? Math.min(1, Math.max(0, parsed.settings.sfxVolume))
+          : fallback.settings.sfxVolume,
+      vibration:
+        typeof parsed.settings?.vibration === 'boolean'
+          ? parsed.settings.vibration
+          : fallback.settings.vibration,
+      quality:
+        parsed.settings?.quality === 'low' ||
+        parsed.settings?.quality === 'medium' ||
+        parsed.settings?.quality === 'high'
+          ? parsed.settings.quality
+          : fallback.settings.quality,
+    },
+    daily:
+      dailyMatchesDate && parsed.daily
+        ? {
+            dateKey: today,
+            matchesPlayed: Number(parsed.daily.matchesPlayed) || 0,
+            matchesWon: Number(parsed.daily.matchesWon) || 0,
+            hitsLanded: Number(parsed.daily.hitsLanded) || 0,
+            skillsUsed: Number(parsed.daily.skillsUsed) || 0,
+            dodgesDone: Number(parsed.daily.dodgesDone) || 0,
+            claimedIds: Array.isArray(parsed.daily.claimedIds) ? parsed.daily.claimedIds : [],
           }
-        }
-      }
-    }
+        : {
+            dateKey: today,
+            matchesPlayed: 0,
+            matchesWon: 0,
+            hitsLanded: 0,
+            skillsUsed: 0,
+            dodgesDone: 0,
+            claimedIds: [],
+          },
+    career: {
+      totalMatches: Number(parsed.career?.totalMatches) || 0,
+      totalWins: Number(parsed.career?.totalWins) || 0,
+      totalHits: Number(parsed.career?.totalHits) || 0,
+      totalSkills: Number(parsed.career?.totalSkills) || 0,
+      totalDodges: Number(parsed.career?.totalDodges) || 0,
+      maxComboEver: Number(parsed.career?.maxComboEver) || 0,
+      flawlessWins: Number(parsed.career?.flawlessWins) || 0,
+      claimedAchievements: Array.isArray(parsed.career?.claimedAchievements)
+        ? parsed.career.claimedAchievements
+        : [],
+    },
+    matchHistory: normalizeMatchHistory(parsed.matchHistory),
+  };
+}
 
-    const unlocked: RoosterId[] = Array.isArray(parsed.unlockedRoosters)
-      ? parsed.unlockedRoosters.filter((id): id is RoosterId => Boolean(ROOSTER_MAP[id as RoosterId]))
-      : ['pyro'];
-    if (!unlocked.includes('pyro')) unlocked.unshift('pyro');
+function buildSummary(progress: PlayerProgress): PlayerProfileSummary {
+  return {
+    id: progress.id,
+    username: progress.username,
+    level: progress.level,
+    coins: progress.coins,
+    totalWins: progress.career.totalWins,
+    totalMatches: progress.career.totalMatches,
+    updatedAt: new Date().toISOString(),
+  };
+}
 
-    const selectedRoosterId =
-      parsed.selectedRoosterId && unlocked.includes(parsed.selectedRoosterId)
-        ? parsed.selectedRoosterId
-        : 'pyro';
-
-    const selectedTierId =
-      parsed.selectedTierId && ARENA_TIERS.some((t) => t.id === parsed.selectedTierId)
-        ? parsed.selectedTierId
-        : 'rookie';
-
-    const dailyMatchesDate = parsed.daily?.dateKey === today;
-
-    const migrated: PlayerProgress = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : fallback.coins,
-      xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? Math.floor(parsed.xp) : fallback.xp,
-      level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : fallback.level,
-      selectedRoosterId,
-      selectedTierId,
-      unlockedRoosters: unlocked,
-      upgrades,
-      skillTrees,
-      unlockedSkills,
-      skillLevels,
-      settings: {
-        musicVolume:
-          typeof parsed.settings?.musicVolume === 'number'
-            ? Math.min(1, Math.max(0, parsed.settings.musicVolume))
-            : fallback.settings.musicVolume,
-        sfxVolume:
-          typeof parsed.settings?.sfxVolume === 'number'
-            ? Math.min(1, Math.max(0, parsed.settings.sfxVolume))
-            : fallback.settings.sfxVolume,
-        vibration:
-          typeof parsed.settings?.vibration === 'boolean'
-            ? parsed.settings.vibration
-            : fallback.settings.vibration,
-        quality:
-          parsed.settings?.quality === 'low' ||
-          parsed.settings?.quality === 'medium' ||
-          parsed.settings?.quality === 'high'
-            ? parsed.settings.quality
-            : fallback.settings.quality,
-      },
-      daily:
-        dailyMatchesDate && parsed.daily
-          ? {
-              dateKey: today,
-              matchesPlayed: Number(parsed.daily.matchesPlayed) || 0,
-              matchesWon: Number(parsed.daily.matchesWon) || 0,
-              hitsLanded: Number(parsed.daily.hitsLanded) || 0,
-              skillsUsed: Number(parsed.daily.skillsUsed) || 0,
-              dodgesDone: Number(parsed.daily.dodgesDone) || 0,
-              claimedIds: Array.isArray(parsed.daily.claimedIds) ? parsed.daily.claimedIds : [],
-            }
-          : {
-              dateKey: today,
-              matchesPlayed: 0,
-              matchesWon: 0,
-              hitsLanded: 0,
-              skillsUsed: 0,
-              dodgesDone: 0,
-              claimedIds: [],
-            },
-      career: {
-        totalMatches: Number(parsed.career?.totalMatches) || 0,
-        totalWins: Number(parsed.career?.totalWins) || 0,
-        totalHits: Number(parsed.career?.totalHits) || 0,
-        totalSkills: Number(parsed.career?.totalSkills) || 0,
-        totalDodges: Number(parsed.career?.totalDodges) || 0,
-        maxComboEver: Number(parsed.career?.maxComboEver) || 0,
-        flawlessWins: Number(parsed.career?.flawlessWins) || 0,
-        claimedAchievements: Array.isArray(parsed.career?.claimedAchievements)
-          ? parsed.career.claimedAchievements
-          : [],
-      },
-    };
-
-    // Persist migrated v2 format cleanly if upgrading from v1
-    if ((parsed.schemaVersion || 1) < CURRENT_SCHEMA_VERSION) {
-      saveProgress(migrated);
-    }
-
-    return migrated;
+function readRawProfilesIndex(): PlayerProfileSummary[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is PlayerProfileSummary =>
+        Boolean(p && typeof p === 'object' && typeof p.id === 'string' && p.id.trim())
+    );
   } catch {
-    return fallback;
+    return [];
   }
 }
 
-export function saveProgress(progress: PlayerProgress): void {
+function writeProfilesIndex(list: PlayerProfileSummary[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    localStorage.setItem(PROFILES_INDEX_KEY, JSON.stringify(list));
   } catch {
     // Ignore storage quota errors gracefully
   }
 }
 
-export function resetProgress(): PlayerProgress {
-  const fresh = createDefaultProgress();
+export function listPlayerProfiles(): PlayerProfileSummary[] {
+  try {
+    const indexed = readRawProfilesIndex();
+    const summaries: PlayerProfileSummary[] = [];
+    const seen = new Set<string>();
+
+    for (const item of indexed) {
+      if (seen.has(item.id)) continue;
+      const raw = localStorage.getItem(getPlayerStorageKey(item.id));
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+        const normalized = normalizeProgress(parsed, item.id, item.username);
+        summaries.push({
+          ...buildSummary(normalized),
+          updatedAt: item.updatedAt || new Date().toISOString(),
+        });
+        seen.add(item.id);
+      } catch {
+        // Skip corrupted profile key
+      }
+    }
+
+    // Also recover any orphaned player keys in localStorage if index was missing them
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(PLAYER_DATA_PREFIX)) continue;
+      const pid = key.slice(PLAYER_DATA_PREFIX.length);
+      if (!pid || seen.has(pid)) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+        const normalized = normalizeProgress(parsed, pid);
+        summaries.push(buildSummary(normalized));
+        seen.add(pid);
+      } catch {
+        // Ignore invalid entry
+      }
+    }
+
+    return summaries;
+  } catch {
+    return [];
+  }
+}
+
+export function saveProgress(progress: PlayerProgress): void {
+  try {
+    localStorage.setItem(getPlayerStorageKey(progress.id), JSON.stringify(progress));
+    localStorage.setItem(ACTIVE_PLAYER_KEY, progress.id);
+
+    const existing = readRawProfilesIndex();
+    const summary = buildSummary(progress);
+    const nextIndex = existing.some((p) => p.id === progress.id)
+      ? existing.map((p) => (p.id === progress.id ? summary : p))
+      : [...existing, summary];
+    writeProfilesIndex(nextIndex);
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadProgress(): PlayerProgress {
+  try {
+    const activeId = localStorage.getItem(ACTIVE_PLAYER_KEY);
+    if (activeId) {
+      const rawActive = localStorage.getItem(getPlayerStorageKey(activeId));
+      if (rawActive) {
+        const parsed = JSON.parse(rawActive) as Partial<PlayerProgress>;
+        const normalized = normalizeProgress(parsed, activeId);
+        if ((parsed.schemaVersion || 1) < CURRENT_SCHEMA_VERSION || parsed.id !== activeId) {
+          saveProgress(normalized);
+        }
+        return normalized;
+      }
+    }
+
+    // If active ID was missing/broken, check if any existing profile exists in index
+    const profiles = listPlayerProfiles();
+    if (profiles.length > 0) {
+      const switched = switchActivePlayer(profiles[0].id);
+      if (switched) return switched;
+    }
+
+    // Migrate legacy single-key save (rooster_arena_save_v1) into an isolated profile ID
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      const parsedLegacy = JSON.parse(legacyRaw) as Partial<PlayerProgress>;
+      const migratedId = generatePlayerId();
+      const migrated = normalizeProgress(parsedLegacy, migratedId, 'Chiến Kê 1');
+      saveProgress(migrated);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      return migrated;
+    }
+
+    // First-time player: create isolated initial profile
+    const initial = createDefaultProgress(generatePlayerId(), 'Chiến Kê 1');
+    saveProgress(initial);
+    return initial;
+  } catch {
+    const fallback = createDefaultProgress(generatePlayerId(), 'Chiến Kê 1');
+    saveProgress(fallback);
+    return fallback;
+  }
+}
+
+export function createPlayerProfile(username: string): PlayerProgress {
+  const existing = listPlayerProfiles();
+  const fallbackName = `Chiến Kê ${existing.length + 1}`;
+  const cleanName = sanitizeUsername(username, fallbackName);
+  const created = createDefaultProgress(generatePlayerId(), cleanName);
+  saveProgress(created);
+  return created;
+}
+
+export function switchActivePlayer(playerId: string): PlayerProgress | null {
+  try {
+    const raw = localStorage.getItem(getPlayerStorageKey(playerId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+    const normalized = normalizeProgress(parsed, playerId);
+    saveProgress(normalized);
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+export function renamePlayerProfile(current: PlayerProgress, newUsername: string): PlayerProgress {
+  const updated: PlayerProgress = {
+    ...current,
+    username: sanitizeUsername(newUsername, current.username),
+  };
+  saveProgress(updated);
+  return updated;
+}
+
+export function deletePlayerProfile(
+  playerId: string,
+  currentActiveId: string
+): {deleted: boolean; nextActive?: PlayerProgress} {
+  try {
+    const all = listPlayerProfiles();
+    if (all.length <= 1) return {deleted: false};
+    if (!all.some((p) => p.id === playerId)) return {deleted: false};
+
+    localStorage.removeItem(getPlayerStorageKey(playerId));
+    const remaining = readRawProfilesIndex().filter((p) => p.id !== playerId);
+    writeProfilesIndex(remaining);
+
+    if (playerId === currentActiveId) {
+      const nextTarget = all.find((p) => p.id !== playerId);
+      if (nextTarget) {
+        const nextActive = switchActivePlayer(nextTarget.id) || undefined;
+        return {deleted: true, nextActive};
+      }
+    }
+    return {deleted: true};
+  } catch {
+    return {deleted: false};
+  }
+}
+
+/**
+ * Resets ONLY the game progress (coins, XP, level, roosters, upgrades, skills,
+ * daily missions, career achievements, and match history) of the CURRENT player,
+ * while preserving their Player ID, username, personal settings, and all other
+ * players' isolated profiles.
+ */
+export function resetProgress(current?: PlayerProgress): PlayerProgress {
+  const active = current || loadProgress();
+  const fresh = createDefaultProgress(active.id, active.username);
+  fresh.settings = {...active.settings};
   saveProgress(fresh);
   return fresh;
 }
@@ -563,6 +822,24 @@ export function applyMatchOutcome(
           claimedIds: [],
         };
 
+  const historyEntry: MatchHistoryEntry = {
+    id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    playedAt: new Date().toISOString(),
+    tierName: result.tierName,
+    playerRoosterId: result.playerRoosterId || progress.selectedRoosterId,
+    enemyRoosterId:
+      result.enemyRoosterId ||
+      ROOSTERS.find((r) => r.name === result.enemyRoosterName)?.id ||
+      'volt',
+    enemyRoosterName: result.enemyRoosterName,
+    victory: result.victory,
+    damageDealt: Math.round(result.stats.damageDealt),
+    hitsLanded: result.stats.hitsLanded,
+    coinsEarned: result.coinsEarned,
+    xpEarned: result.xpEarned,
+    durationSec: Math.round(result.stats.durationSec),
+  };
+
   const withCounters: PlayerProgress = {
     ...progress,
     daily: {
@@ -584,6 +861,7 @@ export function applyMatchOutcome(
       flawlessWins:
         progress.career.flawlessWins + (result.victory && result.playerHpPercent >= 99 ? 1 : 0),
     },
+    matchHistory: [historyEntry, ...(progress.matchHistory || [])].slice(0, MAX_MATCH_HISTORY),
   };
 
   const {next, leveledUp, newLevel} = applyXpAndCoins(

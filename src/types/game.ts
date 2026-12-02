@@ -149,8 +149,35 @@ export interface CareerStats {
   claimedAchievements: string[];
 }
 
+export interface MatchHistoryEntry {
+  id: string;
+  playedAt: string;
+  tierName: string;
+  playerRoosterId: RoosterId;
+  enemyRoosterId: RoosterId;
+  enemyRoosterName: string;
+  victory: boolean;
+  damageDealt: number;
+  hitsLanded: number;
+  coinsEarned: number;
+  xpEarned: number;
+  durationSec: number;
+}
+
+export interface PlayerProfileSummary {
+  id: string;
+  username: string;
+  level: number;
+  coins: number;
+  totalWins: number;
+  totalMatches: number;
+  updatedAt: string;
+}
+
 export interface PlayerProgress {
   schemaVersion: number;
+  id: string;
+  username: string;
   coins: number;
   xp: number;
   level: number;
@@ -164,6 +191,7 @@ export interface PlayerProgress {
   settings: GameSettings;
   daily: DailyMissionProgress;
   career: CareerStats;
+  matchHistory: MatchHistoryEntry[];
 }
 
 export interface MissionDef {
@@ -332,4 +360,6 @@ export interface MatchResult {
   stats: MatchStats;
   tierName: string;
   enemyRoosterName: string;
+  playerRoosterId?: RoosterId;
+  enemyRoosterId?: RoosterId;
 }

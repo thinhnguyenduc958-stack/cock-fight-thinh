@@ -10,30 +10,43 @@ import {
   Sparkles,
   Swords,
   Trophy,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {getClaimableMissionsCount, getXpForNextLevel} from '../data/progression';
 import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP} from '../data/roosters';
 import {usePWAInstall} from '../hooks/usePWAInstall';
-import {PlayerProgress, ScreenId} from '../types/game';
+import {PlayerProfileSummary, PlayerProgress, ScreenId} from '../types/game';
 import {DownloadModal} from './DownloadModal';
+import {ProfileModal} from './ProfileModal';
 import {RoosterPreview} from './RoosterPreview';
 
 interface MainMenuProps {
   progress: PlayerProgress;
+  profiles: PlayerProfileSummary[];
   onNavigate: (screen: ScreenId) => void;
   onSelectTier: (tierId: string) => void;
   onStartBattle: () => void;
+  onCreateProfile: (username: string) => void;
+  onSwitchProfile: (playerId: string) => void;
+  onRenameProfile: (newUsername: string) => void;
+  onDeleteProfile: (playerId: string) => void;
 }
 
 export function MainMenu({
   progress,
+  profiles,
   onNavigate,
   onSelectTier,
   onStartBattle,
+  onCreateProfile,
+  onSwitchProfile,
+  onRenameProfile,
+  onDeleteProfile,
 }: MainMenuProps) {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const {isInstallable, isInstalled, platform, isEmbedded, triggerInstall} = usePWAInstall();
 
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId];
@@ -72,9 +85,18 @@ export function MainMenu({
             Lv.{progress.level}
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-extrabold text-stone-800 truncate">
-              Thắng {progress.career.totalWins}/{progress.career.totalMatches} trận
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setShowProfileModal(true);
+              }}
+              className="flex items-center gap-1 text-xs font-extrabold text-stone-900 hover:text-orange-800 max-w-[140px]"
+              title="Đổi hoặc tạo hồ sơ người chơi"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="truncate">{progress.username}</span>
+            </button>
             <div className="w-24 h-2 bg-stone-900/15 rounded-full overflow-hidden mt-0.5">
               <div
                 className="h-full bg-emerald-600 transition-[width] duration-300"
@@ -294,6 +316,24 @@ export function MainMenu({
         platform={platform}
         isEmbedded={isEmbedded}
         onTriggerInstall={triggerInstall}
+      />
+
+      {/* Local Player Profile Switcher & Match History Modal */}
+      <ProfileModal
+        open={showProfileModal}
+        progress={progress}
+        profiles={profiles}
+        onClose={() => setShowProfileModal(false)}
+        onCreateProfile={(name) => {
+          onCreateProfile(name);
+          setShowProfileModal(false);
+        }}
+        onSwitchProfile={(pid) => {
+          onSwitchProfile(pid);
+          setShowProfileModal(false);
+        }}
+        onRenameProfile={onRenameProfile}
+        onDeleteProfile={onDeleteProfile}
       />
     </div>
   );
