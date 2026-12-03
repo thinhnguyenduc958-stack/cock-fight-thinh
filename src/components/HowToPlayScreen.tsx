@@ -272,6 +272,11 @@ export function HowToPlayScreen({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
       const k = e.key.toLowerCase();
       if (k === 'escape') {
         e.preventDefault();
@@ -282,6 +287,14 @@ export function HowToPlayScreen({
       } else if (k === 'arrowleft') {
         e.preventDefault();
         setPage((p) => Math.max(0, p - 1));
+      } else if (k === 'enter') {
+        e.preventDefault();
+        soundEngine.playClick();
+        setPage((p) => {
+          if (p < TOTAL_PAGES - 1) return p + 1;
+          onComplete();
+          return p;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);

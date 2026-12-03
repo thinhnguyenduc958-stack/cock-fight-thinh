@@ -207,10 +207,20 @@ export function MainMenu({
               onClick={() => {
                 soundEngine.unlock();
                 const muted = progress.settings.musicVolume <= 0.01 && progress.settings.sfxVolume <= 0.01;
+                const nextMusic = muted ? 0.45 : 0;
+                const nextSfx = muted ? 0.75 : 0;
                 onUpdateSettings({
-                  musicVolume: muted ? 0.45 : 0,
-                  sfxVolume: muted ? 0.75 : 0,
+                  musicVolume: nextMusic,
+                  sfxVolume: nextSfx,
                 });
+                if (muted) {
+                  soundEngine.applySettings({
+                    ...progress.settings,
+                    musicVolume: nextMusic,
+                    sfxVolume: nextSfx,
+                  });
+                  soundEngine.startMenuMusic();
+                }
               }}
               aria-label="Bật tắt âm thanh"
               className="w-9 h-9 rounded-xl bg-stone-800 text-amber-200 border border-stone-600 hover:bg-stone-700 flex items-center justify-center transition-colors"
@@ -338,7 +348,7 @@ export function MainMenu({
                       }}
                       className="text-xs font-extrabold text-violet-700 hover:text-violet-900 underline underline-offset-2"
                     >
-                      Xem phím WASD + JKLUI0 →
+                      Xem phím WASD + J K L U I O →
                     </button>
                   </div>
                 </div>

@@ -442,18 +442,20 @@ function AppContent() {
             path="/"
             element={
               !progress.hasSeenTutorial ? (
-                <HowToPlayScreen
-                  rooster={selectedRooster}
-                  isFirstTime={true}
-                  onComplete={() => {
-                    handleMarkTutorialSeen();
-                    navigateScreen('MENU');
-                  }}
-                  onStartBattle={() => {
-                    handleMarkTutorialSeen();
-                    navigateScreen('PLAY');
-                  }}
-                />
+                wrapPanel(
+                  <HowToPlayScreen
+                    rooster={selectedRooster}
+                    isFirstTime={true}
+                    onComplete={() => {
+                      handleMarkTutorialSeen();
+                      navigateScreen('MENU');
+                    }}
+                    onStartBattle={() => {
+                      handleMarkTutorialSeen();
+                      navigateScreen('PLAY');
+                    }}
+                  />
+                )
               ) : (
                 <MainMenu
                   progress={progress}
