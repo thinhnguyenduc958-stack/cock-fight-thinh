@@ -6,11 +6,27 @@ export type ScreenId =
   | 'SHOP'
   | 'COLLECTION'
   | 'MISSIONS'
+  | 'HOW_TO_PLAY'
   | 'SETTINGS';
 
 export type MatchPhase = 'COUNTDOWN' | 'FIGHTING' | 'PAUSED' | 'FINISHED';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export type LayoutMode = 'auto' | 'desktop' | 'mobile';
+
+export type ArenaMapId = 'farm' | 'volcanic' | 'thunder' | 'ice' | 'legendary';
+
+export interface ArenaMapDef {
+  id: ArenaMapId;
+  name: string;
+  englishName: string;
+  subtitle: string;
+  badgeColor: string;
+  floorPrimary: string;
+  floorSecondary: string;
+  outerBg: string;
+}
 
 export type AIState =
   | 'PATROL'
@@ -126,6 +142,10 @@ export interface GameSettings {
   sfxVolume: number;   // 0..1
   vibration: boolean;
   quality: GraphicsQuality;
+  layoutMode: LayoutMode;
+  reduceShake: boolean;
+  reduceFlash: boolean;
+  showPerformanceHud: boolean;
 }
 
 export interface DailyMissionProgress {
@@ -178,11 +198,13 @@ export interface PlayerProgress {
   schemaVersion: number;
   id: string;
   username: string;
+  hasSeenTutorial: boolean;
   coins: number;
   xp: number;
   level: number;
   selectedRoosterId: RoosterId;
   selectedTierId: string;
+  selectedMapId: ArenaMapId;
   unlockedRoosters: RoosterId[];
   upgrades: Record<RoosterId, RoosterUpgrades>;
   skillTrees: Record<RoosterId, RoosterSkillTree>;
@@ -228,9 +250,12 @@ export interface Fighter {
   rooster: RoosterDefinition;
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
   angle: number;
+  prevAngle: number;
   radius: number;
   hp: number;
   maxHp: number;
@@ -251,6 +276,9 @@ export interface Fighter {
   attackHasHit: boolean;
   comboCount: number;
   comboResetTimer: number;
+  lastComboAction: string | null;
+  comboChainLabel: string;
+  dustTimer: number;
 
   dodgeCooldown: number;
   dodgeCooldownMax: number;
@@ -258,19 +286,32 @@ export interface Fighter {
   dodgeDirX: number;
   dodgeDirY: number;
 
-  // 3 Special Combat Skills per fighter
+  // 5 Special Combat Skills (mapped to K, L, U, I, O)
   skills: SkillSlotRuntime[];
   skillAnimTimer: number;
+  fireDashChargeTimer: number;
   fireDashTimer: number;
   fireDashDirX: number;
   fireDashDirY: number;
   fireDashHasHit: boolean;
+  windSpinTimer: number;
+  windSpinDuration: number;
+  spinAngle: number;
   healingAuraTimer: number;
+  healPulsesRemaining: number;
+  healPulseTimer: number;
+  healAmountPerPulse: number;
 
   shieldTimer: number;
+  shieldMaxTimer: number;
+  shieldHitTimer: number;
+  shieldHitAngle: number;
   speedBoostTimer: number;
   stealthTimer: number;
   hitFlashTimer: number;
+  hitFlashColor: string;
+  recoilX: number;
+  recoilY: number;
   stunTimer: number;
   squashTimer: number;
   walkCycle: number;
@@ -282,19 +323,47 @@ export interface Fighter {
   aiPatrolAngle: number;
 }
 
+export type ParticleKind =
+  | 'circle'
+  | 'feather'
+  | 'spark'
+  | 'star'
+  | 'ring'
+  | 'leaf'
+  | 'plus'
+  | 'shard'
+  | 'ember'
+  | 'smoke';
+
 export interface Particle {
   x: number;
   y: number;
   vx: number;
   vy: number;
+  gravity: number;
+  drag: number;
   size: number;
   color: string;
   alpha: number;
   life: number;
   maxLife: number;
-  kind: 'circle' | 'feather' | 'spark' | 'star' | 'ring';
+  kind: ParticleKind;
   rotation: number;
   vRot: number;
+  additive?: boolean;
+}
+
+export interface TrailNode {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  secondaryColor?: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  kind: 'flame' | 'wind' | 'dodge';
 }
 
 export interface FloatingText {
@@ -303,9 +372,11 @@ export interface FloatingText {
   vy: number;
   text: string;
   color: string;
+  strokeColor?: string;
   scale: number;
   life: number;
   maxLife: number;
+  isCombo?: boolean;
 }
 
 export interface SlashEffect {
@@ -314,20 +385,30 @@ export interface SlashEffect {
   angle: number;
   radius: number;
   color: string;
+  coreColor?: string;
   life: number;
   maxLife: number;
   arcSpan: number;
+  thickness?: number;
 }
 
 export interface ShockwaveEffect {
   x: number;
   y: number;
   radius: number;
+  startRadius: number;
   maxRadius: number;
   color: string;
   life: number;
   maxLife: number;
   lineWidth: number;
+  dashed?: boolean;
+  contract?: boolean;
+}
+
+export interface LightningPoint {
+  x: number;
+  y: number;
 }
 
 export interface LightningBoltEffect {
@@ -335,9 +416,29 @@ export interface LightningBoltEffect {
   y1: number;
   x2: number;
   y2: number;
+  points: LightningPoint[];
+  branches: LightningPoint[][];
   color: string;
   life: number;
   maxLife: number;
+  thickness?: number;
+}
+
+export interface ScreenFlashEffect {
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface CameraState {
+  zoom: number;
+  targetZoom: number;
+  focusX: number;
+  focusY: number;
+  targetFocusX: number;
+  targetFocusY: number;
+  zoomTimer: number;
 }
 
 export interface MatchStats {

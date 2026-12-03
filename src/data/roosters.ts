@@ -1,10 +1,27 @@
 import {
+  ArenaMapDef,
   ArenaTier,
   CombatSkillDef,
   CombatSkillId,
   RoosterDefinition,
   RoosterId,
 } from '../types/game';
+
+export const ALL_COMBAT_SKILL_ORDER: CombatSkillId[] = [
+  'FIRE_DASH',
+  'THUNDER_STRIKE',
+  'IRON_SHIELD',
+  'WIND_SPIN',
+  'HEALING_AURA',
+];
+
+export const SKILL_KEY_MAP: Record<CombatSkillId, string> = {
+  FIRE_DASH: 'K',
+  THUNDER_STRIKE: 'L',
+  IRON_SHIELD: 'U',
+  WIND_SPIN: 'I',
+  HEALING_AURA: 'O',
+};
 
 export const COMBAT_SKILLS: Record<CombatSkillId, CombatSkillDef> = {
   FIRE_DASH: {
@@ -323,3 +340,57 @@ export const ARENA_TIERS: ArenaTier[] = [
     recommendedLevel: 6,
   },
 ];
+
+export const ARENA_MAPS: ArenaMapDef[] = [
+  {
+    id: 'farm',
+    name: 'Nông Trại Ánh Nắng',
+    englishName: 'FARM ARENA',
+    subtitle: 'Sân đất truyền thống, hàng rào gỗ & cỏ xanh',
+    badgeColor: '#65A30D',
+    floorPrimary: '#FDE68A',
+    floorSecondary: '#D97706',
+    outerBg: '#3F6212',
+  },
+  {
+    id: 'volcanic',
+    name: 'Hỏa Diệm Sơn',
+    englishName: 'VOLCANIC ARENA',
+    subtitle: 'Nền đá bazan rực lửa cùng tia tàn tro',
+    badgeColor: '#EA580C',
+    floorPrimary: '#7C2D12',
+    floorSecondary: '#431407',
+    outerBg: '#27120B',
+  },
+  {
+    id: 'thunder',
+    name: 'Đỉnh Lôi Đình',
+    englishName: 'THUNDER ARENA',
+    subtitle: 'Đấu trường cổ ngữ sấm sét giữa cơn bão',
+    badgeColor: '#0284C7',
+    floorPrimary: '#334155',
+    floorSecondary: '#1E293B',
+    outerBg: '#0F172A',
+  },
+  {
+    id: 'ice',
+    name: 'Băng Giá Cực Bắc',
+    englishName: 'ICE ARENA',
+    subtitle: 'Mặt sân pha lê tuyết trắng lấp lánh',
+    badgeColor: '#06B6D4',
+    floorPrimary: '#E0F2FE',
+    floorSecondary: '#7DD3FC',
+    outerBg: '#0C4A6E',
+  },
+  {
+    id: 'legendary',
+    name: 'Đấu Trường Huyền Thoại',
+    englishName: 'LEGENDARY ARENA',
+    subtitle: 'Khán đài hoàng gia dát vàng dành cho quán quân',
+    badgeColor: '#D97706',
+    floorPrimary: '#FEF3C7',
+    floorSecondary: '#B45309',
+    outerBg: '#450A0A',
+  },
+];
+

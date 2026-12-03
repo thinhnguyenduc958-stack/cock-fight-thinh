@@ -1,12 +1,17 @@
 import {useEffect, useState} from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Eye,
+  HelpCircle,
   History,
+  LayoutGrid,
   Monitor,
   RotateCcw,
   Smartphone,
+  Sparkles,
   UserCheck,
   Users,
   Volume2,
@@ -15,6 +20,7 @@ import {soundEngine} from '../audio/soundEngine';
 import {
   GameSettings,
   GraphicsQuality,
+  LayoutMode,
   PlayerProfileSummary,
   PlayerProgress,
 } from '../types/game';
@@ -25,6 +31,7 @@ interface SettingsScreenProps {
   profiles: PlayerProfileSummary[];
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onResetProgress: () => void;
+  onOpenHowToPlay: () => void;
   onCreateProfile: (username: string) => void;
   onSwitchProfile: (playerId: string) => void;
   onRenameProfile: (newUsername: string) => void;
@@ -37,6 +44,7 @@ export function SettingsScreen({
   profiles,
   onUpdateSettings,
   onResetProgress,
+  onOpenHowToPlay,
   onCreateProfile,
   onSwitchProfile,
   onRenameProfile,
@@ -282,6 +290,177 @@ export function SettingsScreen({
           <p className="text-xs text-stone-500">
             {qualities.find((q) => q.value === settings.quality)?.desc}
           </p>
+        </section>
+
+        {/* Camera Shake & Screen Flash Comfort Options */}
+        <section className="rounded-3xl bg-white border-2 border-stone-900 p-4 space-y-3">
+          <div className="flex items-center gap-2 font-display text-lg font-extrabold">
+            <Sparkles className="w-5 h-5 text-amber-600" />
+            <span>Hiệu Ứng Chiến Đấu</span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-orange-100 flex items-center justify-center shrink-0">
+                <Monitor className="w-4.5 h-4.5 text-orange-700" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-extrabold">Giảm rung camera</div>
+                <div className="text-[11px] text-stone-500">
+                  Hạn chế rung lắc và zoom camera khi tung chiêu mạnh
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.reduceShake}
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({reduceShake: !settings.reduceShake});
+              }}
+              className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
+                settings.reduceShake ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
+                  settings.reduceShake ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-sky-100 flex items-center justify-center shrink-0">
+                <Eye className="w-4.5 h-4.5 text-sky-700" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-extrabold">Giảm hiệu ứng chớp sáng</div>
+                <div className="text-[11px] text-stone-500">
+                  Tắt flash toàn màn hình khi Sấm Sét hoặc chí mạng nổ ra
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.reduceFlash}
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({reduceFlash: !settings.reduceFlash});
+              }}
+              className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
+                settings.reduceFlash ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
+                  settings.reduceFlash ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
+                <Activity className="w-4.5 h-4.5 text-emerald-700" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-extrabold">DEBUG PERFORMANCE</div>
+                <div className="text-[11px] text-stone-500">
+                  Hiển thị FPS, Frame Time, Số hạt VFX, Loop Time & Input Events trong trận
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showPerformanceHud}
+              aria-label="DEBUG PERFORMANCE"
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({showPerformanceHud: !settings.showPerformanceHud});
+              }}
+              className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
+                settings.showPerformanceHud ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
+                  settings.showPerformanceHud ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
+        {/* Cross-Platform Layout Mode */}
+        <section className="rounded-3xl bg-white border-2 border-stone-900 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 font-display text-lg font-extrabold">
+            <LayoutGrid className="w-5 h-5 text-violet-600" />
+            <span>Bố Cục Hiển Thị (PC / Mobile)</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                {value: 'auto', label: 'Tự động', desc: 'Tự nhận diện thiết bị'},
+                {value: 'desktop', label: 'Desktop PC', desc: 'Màn hình ngang + bàn phím'},
+                {value: 'mobile', label: 'Mobile', desc: 'Màn hình dọc + joystick'},
+              ] as {value: LayoutMode; label: string; desc: string}[]
+            ).map((opt) => {
+              const active = settings.layoutMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onUpdateSettings({layoutMode: opt.value});
+                  }}
+                  className={`p-2.5 rounded-2xl border-2 text-center transition-all ${
+                    active
+                      ? 'bg-violet-600 text-white border-stone-900 shadow-[0_2px_0_#1c1917]'
+                      : 'bg-stone-100 text-stone-800 border-stone-300'
+                  }`}
+                >
+                  <div className="font-display text-xs sm:text-sm font-extrabold">{opt.label}</div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-stone-500">
+            {settings.layoutMode === 'auto'
+              ? 'Tự động chọn giao diện ngang cho máy tính và giao diện dọc cảm ứng cho điện thoại.'
+              : settings.layoutMode === 'desktop'
+                ? 'Đang bật chế độ Desktop: Đấu trường rộng & thanh kỹ năng phím J K L U I O.'
+                : 'Đang bật chế độ Mobile: Khung dọc 9:16 với Joystick ảo & nút cảm ứng.'}
+          </p>
+        </section>
+
+        {/* How To Play Re-launch */}
+        <section className="rounded-3xl bg-white border-2 border-stone-900 p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-violet-100 flex items-center justify-center">
+              <HelpCircle className="w-5 h-5 text-violet-700" />
+            </div>
+            <div>
+              <div className="font-display text-base font-extrabold">Hướng Dẫn Điều Khiển</div>
+              <div className="text-xs text-stone-500">Xem lại phím WASD, kỹ năng J K L U I O & mẹo đấu</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              onOpenHowToPlay();
+            }}
+            className="px-3.5 py-2 rounded-xl bg-violet-600 text-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] text-xs font-extrabold shrink-0"
+          >
+            Xem ngay
+          </button>
         </section>
       </div>
 

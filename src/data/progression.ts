@@ -1,5 +1,6 @@
 import {
   AchievementDef,
+  ArenaMapId,
   CombatSkillId,
   MatchHistoryEntry,
   MatchResult,
@@ -12,13 +13,20 @@ import {
   SkillStatKey,
   StatKey,
 } from '../types/game';
-import {ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP, ROOSTERS} from './roosters';
+import {
+  ALL_COMBAT_SKILL_ORDER,
+  ARENA_MAPS,
+  ARENA_TIERS,
+  COMBAT_SKILLS,
+  ROOSTER_MAP,
+  ROOSTERS,
+} from './roosters';
 
 const LEGACY_STORAGE_KEY = 'rooster_arena_save_v1';
 export const ACTIVE_PLAYER_KEY = 'rooster_arena_active_player_id';
 export const PROFILES_INDEX_KEY = 'rooster_arena_profiles_index';
 export const PLAYER_DATA_PREFIX = 'rooster_arena_player_';
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 const MAX_MATCH_HISTORY = 30;
 
 export const MAX_UPGRADE_LEVEL = 5;
@@ -202,7 +210,7 @@ function createEmptySkillTrees(): Record<RoosterId, RoosterSkillTree> {
 function createDefaultUnlockedSkills(): Record<RoosterId, CombatSkillId[]> {
   const map = {} as Record<RoosterId, CombatSkillId[]>;
   for (const r of ROOSTERS) {
-    map[r.id] = [...r.combatSkills];
+    map[r.id] = [...ALL_COMBAT_SKILL_ORDER];
   }
   return map;
 }
@@ -211,9 +219,11 @@ function createDefaultSkillLevels(): Record<RoosterId, Partial<Record<CombatSkil
   const map = {} as Record<RoosterId, Partial<Record<CombatSkillId, number>>>;
   for (const r of ROOSTERS) {
     map[r.id] = {
-      [r.combatSkills[0]]: 1,
-      [r.combatSkills[1]]: 1,
-      [r.combatSkills[2]]: 1,
+      FIRE_DASH: 1,
+      THUNDER_STRIKE: 1,
+      IRON_SHIELD: 1,
+      WIND_SPIN: 1,
+      HEALING_AURA: 1,
     };
   }
   return map;
@@ -245,11 +255,13 @@ export function createDefaultProgress(
     schemaVersion: CURRENT_SCHEMA_VERSION,
     id,
     username: sanitizeUsername(username),
+    hasSeenTutorial: false,
     coins: 250,
     xp: 0,
     level: 1,
     selectedRoosterId: 'pyro',
     selectedTierId: 'rookie',
+    selectedMapId: 'farm',
     unlockedRoosters: ['pyro'],
     upgrades: createEmptyUpgrades(),
     skillTrees: createEmptySkillTrees(),
@@ -260,6 +272,10 @@ export function createDefaultProgress(
       sfxVolume: 0.75,
       vibration: true,
       quality: 'high',
+      layoutMode: 'auto',
+      reduceShake: false,
+      reduceFlash: false,
+      showPerformanceHud: false,
     },
     daily: {
       dateKey: getTodayKey(),
@@ -382,7 +398,7 @@ function normalizeProgress(
       const list = parsed.unlockedSkills[r.id];
       if (Array.isArray(list)) {
         const valid = list.filter((s): s is CombatSkillId => Boolean(COMBAT_SKILLS[s as CombatSkillId]));
-        for (const required of r.combatSkills) {
+        for (const required of ALL_COMBAT_SKILL_ORDER) {
           if (!valid.includes(required)) valid.push(required);
         }
         unlockedSkills[r.id] = valid;
@@ -395,7 +411,7 @@ function normalizeProgress(
     for (const r of ROOSTERS) {
       const lvMap = parsed.skillLevels[r.id];
       if (lvMap) {
-        for (const sid of r.combatSkills) {
+        for (const sid of ALL_COMBAT_SKILL_ORDER) {
           skillLevels[r.id][sid] = clampInt(lvMap[sid], 1, MAX_COMBAT_SKILL_LEVEL, 1);
         }
       }
@@ -417,17 +433,24 @@ function normalizeProgress(
       ? parsed.selectedTierId
       : 'rookie';
 
+  const selectedMapId: ArenaMapId =
+    parsed.selectedMapId && ARENA_MAPS.some((m) => m.id === parsed.selectedMapId)
+      ? parsed.selectedMapId
+      : 'farm';
+
   const dailyMatchesDate = parsed.daily?.dateKey === today;
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     id: targetId,
     username: sanitizeUsername(parsed.username, usernameFallback),
+    hasSeenTutorial: Boolean(parsed.hasSeenTutorial),
     coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : fallback.coins,
     xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? Math.floor(parsed.xp) : fallback.xp,
     level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : fallback.level,
     selectedRoosterId,
     selectedTierId,
+    selectedMapId,
     unlockedRoosters: unlocked,
     upgrades,
     skillTrees,
@@ -452,6 +475,24 @@ function normalizeProgress(
         parsed.settings?.quality === 'high'
           ? parsed.settings.quality
           : fallback.settings.quality,
+      layoutMode:
+        parsed.settings?.layoutMode === 'auto' ||
+        parsed.settings?.layoutMode === 'desktop' ||
+        parsed.settings?.layoutMode === 'mobile'
+          ? parsed.settings.layoutMode
+          : 'auto',
+      reduceShake:
+        typeof parsed.settings?.reduceShake === 'boolean'
+          ? parsed.settings.reduceShake
+          : false,
+      reduceFlash:
+        typeof parsed.settings?.reduceFlash === 'boolean'
+          ? parsed.settings.reduceFlash
+          : false,
+      showPerformanceHud:
+        typeof parsed.settings?.showPerformanceHud === 'boolean'
+          ? parsed.settings.showPerformanceHud
+          : false,
     },
     daily:
       dailyMatchesDate && parsed.daily
@@ -698,6 +739,7 @@ export function resetProgress(current?: PlayerProgress): PlayerProgress {
   const active = current || loadProgress();
   const fresh = createDefaultProgress(active.id, active.username);
   fresh.settings = {...active.settings};
+  fresh.hasSeenTutorial = active.hasSeenTutorial;
   saveProgress(fresh);
   return fresh;
 }

@@ -9,7 +9,12 @@ import {
   MAX_COMBAT_SKILL_LEVEL,
   MAX_SKILL_TREE_LEVEL,
 } from '../data/progression';
-import {COMBAT_SKILLS, ROOSTERS} from '../data/roosters';
+import {
+  ALL_COMBAT_SKILL_ORDER,
+  COMBAT_SKILLS,
+  ROOSTERS,
+  SKILL_KEY_MAP,
+} from '../data/roosters';
 import {CombatSkillId, PlayerProgress, RoosterId, SkillStatKey} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 import {CombatSkillIcon, SkillStatIcon} from './SkillIcon';
@@ -302,15 +307,16 @@ export function SkillUpgradeScreen({
           })}
         </section>
 
-        {/* 3 Special Combat Abilities Upgrade */}
+        {/* 5 Special Combat Abilities Upgrade */}
         <section className="space-y-2.5 pt-1">
           <h3 className="font-display text-base font-extrabold text-stone-800 flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-amber-600" />
-            <span>Kỹ Năng Đặc Biệt Trong Trận ({rooster.combatSkills.length})</span>
+            <span>5 Tuyệt Kỹ Chiến Đấu ({ALL_COMBAT_SKILL_ORDER.length})</span>
           </h3>
 
-          {rooster.combatSkills.map((sid) => {
+          {ALL_COMBAT_SKILL_ORDER.map((sid) => {
             const def = COMBAT_SKILLS[sid];
+            const isSignature = rooster.combatSkills.includes(sid);
             const lv = progress.skillLevels[rooster.id]?.[sid] ?? 1;
             const isMax = lv >= MAX_COMBAT_SKILL_LEVEL;
             const cost = getCombatSkillUpgradeCost(lv);
@@ -337,19 +343,27 @@ export function SkillUpgradeScreen({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-stone-900 text-amber-300 text-[10px] font-extrabold">
+                          {SKILL_KEY_MAP[sid]}
+                        </span>
                         <span className="font-display text-sm font-extrabold">
                           {def.name}
                         </span>
                         <span className="text-[10px] font-bold text-stone-500">
                           {def.codeName} · Lv.{lv}/{MAX_COMBAT_SKILL_LEVEL}
                         </span>
+                        {isSignature && (
+                          <span className="text-[10px] font-extrabold text-orange-700">
+                            · Sở trường (+8%)
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-stone-600 mt-0.5 leading-snug">
                         {def.description}
                       </p>
                       <div className="text-[10px] font-bold text-amber-800 mt-1 tabular-nums">
                         {def.energyCost} NL · Hồi{' '}
-                        {Math.max(def.cooldown * 0.8, def.cooldown - (lv - 1) * 0.2).toFixed(1)}s
+                        {Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.2).toFixed(1)}s
                         {def.maxCharges ? ` · Tối đa ${def.maxCharges} lần/trận` : ''}
                       </div>
                     </div>

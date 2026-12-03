@@ -1,15 +1,64 @@
-import {GameSettings} from '../types/game';
+import {ArenaMapId, CombatSkillId, GameSettings} from '../types/game';
+
+type MusicMode = 'none' | 'menu' | 'arena';
+
+const MAP_MUSIC_THEMES: Record<
+  ArenaMapId,
+  {melody: number[]; bass: number[]; tempoMs: number; wave: OscillatorType}
+> = {
+  farm: {
+    melody: [392, 440, 493.88, 587.33, 523.25, 493.88, 440, 392, 329.63, 392, 440, 523.25, 493.88, 440, 392, 329.63],
+    bass: [196, 196, 246.94, 246.94, 261.63, 261.63, 196, 196],
+    tempoMs: 215,
+    wave: 'triangle',
+  },
+  volcanic: {
+    melody: [220, 261.63, 277.18, 329.63, 293.66, 261.63, 246.94, 220, 196, 220, 293.66, 329.63, 349.23, 329.63, 261.63, 220],
+    bass: [110, 110, 130.81, 130.81, 146.83, 146.83, 110, 110],
+    tempoMs: 185,
+    wave: 'sawtooth',
+  },
+  thunder: {
+    melody: [329.63, 392, 493.88, 659.25, 587.33, 493.88, 440, 392, 329.63, 440, 523.25, 659.25, 587.33, 493.88, 392, 329.63],
+    bass: [164.81, 164.81, 196, 196, 220, 220, 164.81, 164.81],
+    tempoMs: 175,
+    wave: 'square',
+  },
+  ice: {
+    melody: [523.25, 659.25, 783.99, 659.25, 587.33, 523.25, 493.88, 440, 523.25, 659.25, 880, 783.99, 659.25, 587.33, 523.25, 392],
+    bass: [261.63, 261.63, 220, 220, 196, 196, 261.63, 261.63],
+    tempoMs: 225,
+    wave: 'sine',
+  },
+  legendary: {
+    melody: [440, 554.37, 659.25, 880, 783.99, 659.25, 587.33, 659.25, 440, 554.37, 739.99, 880, 987.77, 880, 659.25, 554.37],
+    bass: [220, 220, 277.18, 277.18, 329.63, 329.63, 220, 220],
+    tempoMs: 185,
+    wave: 'triangle',
+  },
+};
+
+const MENU_THEME = {
+  melody: [329.63, 392, 440, 523.25, 493.88, 392, 329.63, 293.66, 329.63, 392, 523.25, 587.33, 523.25, 440, 392, 329.63],
+  bass: [164.81, 164.81, 196, 196, 220, 220, 196, 196],
+  tempoMs: 280,
+  wave: 'triangle' as OscillatorType,
+};
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private musicVolume = 0.45;
   private sfxVolume = 0.75;
   private musicTimer: number | null = null;
-  private musicPlaying = false;
+  private musicMode: MusicMode = 'none';
+  private activeMapId: ArenaMapId = 'farm';
   private stepIndex = 0;
+  private unlocked = false;
+  private lastStepSfxAt = 0;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    if (!this.unlocked) return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -25,13 +74,18 @@ class SoundEngine {
   }
 
   public unlock(): void {
+    this.unlocked = true;
     this.ensureContext();
+  }
+
+  public isUnlocked(): boolean {
+    return this.unlocked;
   }
 
   public applySettings(settings: GameSettings): void {
     this.musicVolume = settings.musicVolume;
     this.sfxVolume = settings.sfxVolume;
-    if (this.musicVolume <= 0.01 && this.musicPlaying) {
+    if (this.musicVolume <= 0.01 && this.musicMode !== 'none') {
       this.stopMusic();
     }
   }
@@ -77,26 +131,82 @@ class SoundEngine {
     this.playTone(784, 1046, 0.16, 'sine', 0.24, 0.14);
   }
 
+  public playStep(): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastStepSfxAt < 210) return;
+    this.lastStepSfxAt = now;
+    this.playTone(135 + Math.random() * 25, 85, 0.045, 'sine', 0.06);
+  }
+
   public playAttack(): void {
-    this.playTone(420, 180, 0.09, 'triangle', 0.24);
+    this.playTone(430, 175, 0.09, 'triangle', 0.24);
   }
 
   public playHit(critical = false): void {
     if (critical) {
-      this.playTone(220, 85, 0.14, 'sawtooth', 0.28);
-      this.playTone(620, 880, 0.12, 'square', 0.15, 0.02);
+      this.playTone(230, 82, 0.15, 'sawtooth', 0.28);
+      this.playTone(640, 920, 0.12, 'square', 0.16, 0.02);
     } else {
       this.playTone(190, 75, 0.11, 'square', 0.22);
     }
+  }
+
+  public playShieldBlock(): void {
+    this.playTone(480, 720, 0.08, 'triangle', 0.22);
+    this.playTone(960, 620, 0.11, 'sine', 0.16, 0.02);
+  }
+
+  public playShieldShatter(): void {
+    this.playTone(760, 220, 0.18, 'sawtooth', 0.18);
+    this.playTone(1040, 340, 0.14, 'triangle', 0.14, 0.03);
+  }
+
+  public playFireImpact(): void {
+    this.playTone(170, 52, 0.24, 'sawtooth', 0.3);
+    this.playTone(420, 120, 0.18, 'triangle', 0.22, 0.02);
+  }
+
+  public playHealPulse(): void {
+    this.playTone(587.33, 880, 0.14, 'sine', 0.16);
+  }
+
+  public playCombo(comboCount: number): void {
+    if (comboCount < 2) return;
+    const base = Math.min(1100, 440 + (comboCount - 2) * 85);
+    this.playTone(base, base * 1.25, 0.09, 'triangle', 0.16, 0.03);
   }
 
   public playDodge(): void {
     this.playTone(300, 620, 0.11, 'sine', 0.2);
   }
 
-  public playSkill(): void {
-    this.playTone(330, 880, 0.18, 'sawtooth', 0.2);
-    this.playTone(520, 1040, 0.24, 'triangle', 0.22, 0.06);
+  public playSkill(skillId?: CombatSkillId): void {
+    switch (skillId) {
+      case 'FIRE_DASH':
+        this.playTone(220, 380, 0.11, 'triangle', 0.2);
+        this.playTone(320, 780, 0.22, 'sawtooth', 0.22, 0.09);
+        break;
+      case 'THUNDER_STRIKE':
+        this.playTone(880, 180, 0.22, 'square', 0.24);
+        this.playTone(1120, 320, 0.16, 'sawtooth', 0.16, 0.04);
+        break;
+      case 'IRON_SHIELD':
+        this.playTone(220, 440, 0.16, 'triangle', 0.22);
+        this.playTone(440, 520, 0.22, 'sine', 0.22, 0.07);
+        break;
+      case 'WIND_SPIN':
+        this.playTone(360, 720, 0.14, 'sine', 0.2);
+        this.playTone(720, 320, 0.18, 'triangle', 0.2, 0.08);
+        break;
+      case 'HEALING_AURA':
+        this.playTone(440, 659, 0.14, 'sine', 0.2);
+        this.playTone(659, 880, 0.22, 'sine', 0.22, 0.09);
+        break;
+      default:
+        this.playTone(330, 880, 0.18, 'sawtooth', 0.2);
+        this.playTone(520, 1040, 0.24, 'triangle', 0.22, 0.06);
+        break;
+    }
   }
 
   public playCountdown(finalBeep = false): void {
@@ -121,19 +231,32 @@ class SoundEngine {
     });
   }
 
-  public startArenaMusic(): void {
-    if (this.musicPlaying || this.musicVolume <= 0.01) return;
+  public startMenuMusic(): void {
+    if (this.musicVolume <= 0.01) return;
+    if (this.musicMode === 'menu') return;
+    this.stopMusic();
     const ctx = this.ensureContext();
     if (!ctx) return;
-    this.musicPlaying = true;
+    this.musicMode = 'menu';
     this.stepIndex = 0;
+    this.runMusicLoop();
+  }
 
-    // Cheerful bouncy cartoon farm battle bass/melody pattern
-    const melody = [392, 440, 493.88, 587.33, 523.25, 493.88, 440, 392, 329.63, 392, 440, 523.25, 493.88, 440, 392, 329.63];
-    const bass = [196, 196, 246.94, 246.94, 261.63, 261.63, 196, 196];
+  public startArenaMusic(mapId: ArenaMapId = this.activeMapId): void {
+    this.activeMapId = mapId;
+    if (this.musicVolume <= 0.01) return;
+    if (this.musicMode === 'arena') return;
+    this.stopMusic();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.musicMode = 'arena';
+    this.stepIndex = 0;
+    this.runMusicLoop();
+  }
 
+  private runMusicLoop(): void {
     const tick = () => {
-      if (!this.musicPlaying) return;
+      if (this.musicMode === 'none') return;
       if (this.musicVolume <= 0.01) {
         this.stopMusic();
         return;
@@ -141,44 +264,47 @@ class SoundEngine {
       const c = this.ensureContext();
       if (!c) return;
 
+      const theme =
+        this.musicMode === 'menu' ? MENU_THEME : MAP_MUSIC_THEMES[this.activeMapId];
       const now = c.currentTime;
-      const note = melody[this.stepIndex % melody.length];
+      const note = theme.melody[this.stepIndex % theme.melody.length];
       const osc = c.createOscillator();
       const gain = c.createGain();
-      osc.type = 'triangle';
+      osc.type = theme.wave;
       osc.frequency.setValueAtTime(note, now);
-      const mVol = Math.max(0.001, 0.075 * this.musicVolume);
+      const baseGain = this.musicMode === 'menu' ? 0.045 : 0.068;
+      const mVol = Math.max(0.001, baseGain * this.musicVolume);
       gain.gain.setValueAtTime(mVol, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
       osc.connect(gain);
       gain.connect(c.destination);
       osc.start(now);
-      osc.stop(now + 0.2);
+      osc.stop(now + 0.19);
 
       if (this.stepIndex % 2 === 0) {
-        const bNote = bass[(this.stepIndex / 2) % bass.length];
+        const bNote = theme.bass[(this.stepIndex / 2) % theme.bass.length];
         const bOsc = c.createOscillator();
         const bGain = c.createGain();
         bOsc.type = 'sine';
         bOsc.frequency.setValueAtTime(bNote, now);
-        const bVol = Math.max(0.001, 0.09 * this.musicVolume);
+        const bVol = Math.max(0.001, (this.musicMode === 'menu' ? 0.055 : 0.085) * this.musicVolume);
         bGain.gain.setValueAtTime(bVol, now);
-        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
         bOsc.connect(bGain);
         bGain.connect(c.destination);
         bOsc.start(now);
-        bOsc.stop(now + 0.3);
+        bOsc.stop(now + 0.28);
       }
 
       this.stepIndex += 1;
-      this.musicTimer = window.setTimeout(tick, 220);
+      this.musicTimer = window.setTimeout(tick, theme.tempoMs);
     };
 
     tick();
   }
 
   public stopMusic(): void {
-    this.musicPlaying = false;
+    this.musicMode = 'none';
     if (this.musicTimer !== null) {
       window.clearTimeout(this.musicTimer);
       this.musicTimer = null;
