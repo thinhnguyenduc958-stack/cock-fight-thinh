@@ -9,20 +9,17 @@ import {
   MAX_COMBAT_SKILL_LEVEL,
   MAX_SKILL_TREE_LEVEL,
 } from '../data/progression';
-import {
-  ALL_COMBAT_SKILL_ORDER,
-  COMBAT_SKILLS,
-  ROOSTERS,
-  SKILL_KEY_MAP,
-} from '../data/roosters';
+import {ROOSTERS} from '../data/roosters';
+import {getRoosterSkills} from '../game/skills/registry';
 import {CombatSkillId, PlayerProgress, RoosterId, SkillStatKey} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
-import {CombatSkillIcon, SkillStatIcon} from './SkillIcon';
+import {CharacterSkillIcon, SkillStatIcon} from './SkillIcon';
 
 interface SkillUpgradeScreenProps {
   progress: PlayerProgress;
   onUpgradeSkillStat: (roosterId: RoosterId, stat: SkillStatKey) => boolean;
   onUpgradeCombatSkill: (roosterId: RoosterId, skillId: CombatSkillId) => boolean;
+  onUpgradeCharacterSkill?: (roosterId: RoosterId, skillId: string) => boolean;
   onBack: () => void;
 }
 
@@ -81,6 +78,7 @@ export function SkillUpgradeScreen({
   progress,
   onUpgradeSkillStat,
   onUpgradeCombatSkill,
+  onUpgradeCharacterSkill,
   onBack,
 }: SkillUpgradeScreenProps) {
   const [targetId, setTargetId] = useState<RoosterId>(progress.selectedRoosterId);
@@ -307,26 +305,31 @@ export function SkillUpgradeScreen({
           })}
         </section>
 
-        {/* 5 Special Combat Abilities Upgrade */}
+        {/* 6 Signature Skills Upgrade (J, K, L, U, I, O) */}
         <section className="space-y-2.5 pt-1">
           <h3 className="font-display text-base font-extrabold text-stone-800 flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-amber-600" />
-            <span>5 Tuyệt Kỹ Chiến Đấu ({ALL_COMBAT_SKILL_ORDER.length})</span>
+            <span>Bộ 6 Kỹ Năng Riêng — {rooster.name} (J K L U I O)</span>
           </h3>
 
-          {ALL_COMBAT_SKILL_ORDER.map((sid) => {
-            const def = COMBAT_SKILLS[sid];
-            const isSignature = rooster.combatSkills.includes(sid);
-            const lv = progress.skillLevels[rooster.id]?.[sid] ?? 1;
+          {getRoosterSkills(rooster.id).map((def) => {
+            const legacyLv = def.legacyLink
+              ? progress.skillLevels[rooster.id]?.[def.legacyLink] ?? 1
+              : 1;
+            const lv = progress.characterSkillLevels?.[rooster.id]?.[def.id] ?? legacyLv;
             const isMax = lv >= MAX_COMBAT_SKILL_LEVEL;
             const cost = getCombatSkillUpgradeCost(lv);
             const canAfford = progress.coins >= cost;
-            const flashId = `skill_${sid}`;
+            const flashId = `skill_${def.id}`;
             const isFlashing = flashKey === flashId;
+            const effectiveCd =
+              def.slotIndex === 0
+                ? def.cooldown
+                : Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.22);
 
             return (
               <div
-                key={sid}
+                key={def.id}
                 className={`rounded-2xl border-2 p-3 transition-all duration-200 ${
                   isFlashing
                     ? 'bg-amber-100 border-emerald-600 scale-[1.02]'
@@ -339,22 +342,22 @@ export function SkillUpgradeScreen({
                       className="w-10 h-10 rounded-xl border-2 border-stone-900 flex items-center justify-center shrink-0 text-stone-950"
                       style={{backgroundColor: def.accentColor}}
                     >
-                      <CombatSkillIcon skillId={sid} className="w-5 h-5" />
+                      <CharacterSkillIcon iconId={def.iconId} className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="px-1.5 py-0.5 rounded bg-stone-900 text-amber-300 text-[10px] font-extrabold">
-                          {SKILL_KEY_MAP[sid]}
+                          {def.key}
                         </span>
                         <span className="font-display text-sm font-extrabold">
                           {def.name}
                         </span>
                         <span className="text-[10px] font-bold text-stone-500">
-                          {def.codeName} · Lv.{lv}/{MAX_COMBAT_SKILL_LEVEL}
+                          Lv.{lv}/{MAX_COMBAT_SKILL_LEVEL}
                         </span>
-                        {isSignature && (
+                        {def.slotIndex === 5 && (
                           <span className="text-[10px] font-extrabold text-orange-700">
-                            · Sở trường (+8%)
+                            · Tuyệt Chiêu Cuối
                           </span>
                         )}
                       </div>
@@ -362,8 +365,10 @@ export function SkillUpgradeScreen({
                         {def.description}
                       </p>
                       <div className="text-[10px] font-bold text-amber-800 mt-1 tabular-nums">
-                        {def.energyCost} NL · Hồi{' '}
-                        {Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.2).toFixed(1)}s
+                        {def.energyCost === 0
+                          ? `Hồi +${def.energyGainOnHit ?? 11} NL khi trúng`
+                          : `${def.energyCost} NL`}{' '}
+                        · Hồi {effectiveCd.toFixed(1)}s
                         {def.maxCharges ? ` · Tối đa ${def.maxCharges} lần/trận` : ''}
                       </div>
                     </div>
@@ -378,7 +383,11 @@ export function SkillUpgradeScreen({
                         showInsufficientGold(cost);
                         return;
                       }
-                      const ok = onUpgradeCombatSkill(rooster.id, sid);
+                      const ok = onUpgradeCharacterSkill
+                        ? onUpgradeCharacterSkill(rooster.id, def.id)
+                        : def.legacyLink
+                          ? onUpgradeCombatSkill(rooster.id, def.legacyLink)
+                          : false;
                       if (ok) {
                         soundEngine.playPurchase();
                         triggerFlash(flashId);

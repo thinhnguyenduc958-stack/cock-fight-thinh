@@ -1,8 +1,10 @@
 import {ArrowLeft, Check, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTERS} from '../data/roosters';
+import {getRoosterSkills} from '../game/skills/registry';
 import {PlayerProgress, RoosterId} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
+import {CharacterSkillIcon} from './SkillIcon';
 import {StatBars} from './StatBars';
 
 interface RoosterSelectScreenProps {
@@ -62,8 +64,20 @@ export function RoosterSelectScreen({
               <div className="mt-1.5 flex items-start gap-1.5 text-xs text-stone-700 bg-amber-100/70 rounded-xl p-2">
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-extrabold">3 Kỹ năng: </span>
-                  <span>{activeRooster.skill.description}</span>
+                  <span className="font-extrabold">Bộ 6 Kỹ Năng (J K L U I O): </span>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {getRoosterSkills(activeRooster.id).map((sk) => (
+                      <span
+                        key={sk.id}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-stone-300 text-[10px] font-bold text-stone-800"
+                      >
+                        <CharacterSkillIcon iconId={sk.iconId} className="w-3 h-3" />
+                        <span>
+                          {sk.key}: {sk.name}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

@@ -2,8 +2,10 @@ import {useState} from 'react';
 import {ArrowLeft, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTERS} from '../data/roosters';
+import {getRoosterSkills} from '../game/skills/registry';
 import {PlayerProgress, RoosterId} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
+import {CharacterSkillIcon} from './SkillIcon';
 import {StatBars} from './StatBars';
 
 interface CollectionScreenProps {
@@ -70,15 +72,32 @@ export function CollectionScreen({
             </p>
           </div>
 
-          <div className="rounded-2xl bg-amber-100/80 border border-amber-300 p-3 mb-3 text-xs">
-            <div className="flex items-center gap-1.5 font-extrabold text-amber-900 mb-1">
+          <div className="rounded-2xl bg-amber-100/80 border border-amber-300 p-3 mb-3 text-xs space-y-2">
+            <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
               <Sparkles className="w-4 h-4 text-amber-600" />
-              <span>
-                Tuyệt kỹ: {inspected.skill.name} · Hồi {inspected.skill.cooldown}s ·{' '}
-                {inspected.skill.energyCost} nội năng
-              </span>
+              <span>Bộ 6 Kỹ Năng Riêng (J K L U I O)</span>
             </div>
-            <p className="text-stone-700">{inspected.skill.description}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {getRoosterSkills(inspected.id).map((sk) => (
+                <div
+                  key={sk.id}
+                  className="flex items-start gap-2 rounded-xl bg-white/85 border border-amber-200 p-2"
+                >
+                  <div
+                    className="w-7 h-7 rounded-lg border border-stone-900 flex items-center justify-center shrink-0 text-stone-950"
+                    style={{backgroundColor: sk.accentColor}}
+                  >
+                    <CharacterSkillIcon iconId={sk.iconId} className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-[11px] text-stone-900">
+                      {sk.key} – {sk.name}
+                    </div>
+                    <div className="text-[10px] text-stone-600 leading-snug">{sk.shortDesc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <StatBars

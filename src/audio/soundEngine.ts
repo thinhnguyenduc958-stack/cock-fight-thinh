@@ -209,6 +209,95 @@ class SoundEngine {
     }
   }
 
+  public playSkillSfx(kind: string): void {
+    switch (kind) {
+      case 'attack_fire':
+      case 'attack_iron':
+        this.playTone(390, 160, 0.09, 'triangle', 0.22);
+        break;
+      case 'attack_volt':
+      case 'attack_gale':
+      case 'attack_shadow':
+      case 'attack_solar':
+        this.playTone(510, 210, 0.08, 'triangle', 0.21);
+        break;
+      case 'fire_orb':
+      case 'solar_orb':
+        this.playTone(300, 620, 0.14, 'sawtooth', 0.2);
+        break;
+      case 'volt_orb':
+      case 'shadow_orb':
+        this.playTone(680, 320, 0.14, 'square', 0.18);
+        break;
+      case 'gale_blade':
+      case 'gale_feathers':
+        this.playTone(520, 880, 0.12, 'sine', 0.18);
+        break;
+      case 'iron_cannon':
+        this.playTone(180, 65, 0.16, 'sawtooth', 0.26);
+        break;
+      case 'fire_dash':
+      case 'gale_dash':
+      case 'solar_dash':
+        this.playTone(240, 680, 0.18, 'triangle', 0.22);
+        break;
+      case 'volt_blink':
+      case 'shadow_step':
+        this.playTone(720, 1180, 0.12, 'sine', 0.2);
+        this.playTone(460, 240, 0.1, 'triangle', 0.15, 0.04);
+        break;
+      case 'charge_fire':
+      case 'charge_volt':
+      case 'charge_shadow':
+      case 'charge_iron':
+      case 'charge_solar':
+        this.playTone(260, 520, 0.22, 'sine', 0.18);
+        break;
+      case 'volt_field':
+      case 'volt_strike':
+        this.playTone(920, 210, 0.22, 'square', 0.24);
+        this.playTone(1160, 360, 0.16, 'sawtooth', 0.15, 0.03);
+        break;
+      case 'gale_tornado':
+        this.playTone(360, 740, 0.18, 'sine', 0.2);
+        this.playTone(740, 340, 0.22, 'triangle', 0.18, 0.08);
+        break;
+      case 'shadow_clone':
+        this.playTone(320, 640, 0.14, 'triangle', 0.18);
+        this.playTone(480, 760, 0.16, 'sine', 0.16, 0.05);
+        break;
+      case 'shadow_spear':
+      case 'solar_beam':
+        this.playTone(620, 240, 0.2, 'sawtooth', 0.22);
+        this.playTone(940, 520, 0.15, 'triangle', 0.18, 0.03);
+        break;
+      case 'iron_shield':
+        this.playTone(220, 440, 0.16, 'triangle', 0.22);
+        this.playTone(440, 520, 0.22, 'sine', 0.2, 0.06);
+        break;
+      case 'iron_slam':
+      case 'fire_impact':
+        this.playTone(165, 52, 0.24, 'sawtooth', 0.28);
+        break;
+      case 'solar_heal':
+        this.playTone(440, 659, 0.14, 'sine', 0.2);
+        this.playTone(659, 880, 0.22, 'sine', 0.22, 0.08);
+        break;
+      case 'ultimate_fire':
+      case 'ultimate_volt':
+      case 'ultimate_gale':
+      case 'ultimate_shadow':
+      case 'ultimate_iron':
+      case 'ultimate_solar':
+        this.playTone(280, 760, 0.2, 'sawtooth', 0.22);
+        this.playTone(560, 1080, 0.26, 'triangle', 0.22, 0.08);
+        break;
+      default:
+        this.playTone(360, 720, 0.14, 'triangle', 0.18);
+        break;
+    }
+  }
+
   public playCountdown(finalBeep = false): void {
     if (finalBeep) {
       this.playTone(880, 1046, 0.22, 'triangle', 0.28);

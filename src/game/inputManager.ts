@@ -1,21 +1,13 @@
 import {isTextInputFocused} from '../hooks/useDeviceLayout';
+import {GameMode} from '../types/game';
 
 export interface DrainedActions {
   attack: boolean;
   dodge: boolean;
-  skills: number[];
 }
 
-const MOVEMENT_CODES = new Set([
-  'KeyW',
-  'KeyA',
-  'KeyS',
-  'KeyD',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-]);
+const P1_MOVEMENT_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const P2_MOVEMENT_CODES = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 const PREVENT_DEFAULT_CODES = new Set([
   'Space',
@@ -23,19 +15,42 @@ const PREVENT_DEFAULT_CODES = new Set([
   'ArrowDown',
   'ArrowLeft',
   'ArrowRight',
+  'Numpad1',
+  'Numpad2',
+  'Numpad3',
+  'Numpad4',
+  'Numpad5',
+  'Numpad6',
+  'Numpad0',
 ]);
 
-const SKILL_CODE_TO_SLOT: Record<string, number> = {
-  KeyK: 0,
+const P1_SKILL_CODE_TO_SLOT: Record<string, number> = {
+  KeyJ: 0,
+  KeyK: 1,
+  KeyL: 2,
+  KeyU: 3,
+  KeyI: 4,
+  KeyO: 5,
+};
+
+// In single-player AI mode, Digit1..6 also work as convenience aliases for P1
+const SINGLE_PLAYER_EXTRA_SKILL_CODES: Record<string, number> = {
   Digit1: 0,
-  KeyL: 1,
   Digit2: 1,
-  KeyU: 2,
   Digit3: 2,
-  KeyI: 3,
   Digit4: 3,
-  KeyO: 4,
   Digit5: 4,
+  Digit6: 5,
+};
+
+// Strictly separated Player 2 skill mapping (Numpad 1..6 via physical event.code, NumLock-independent)
+const P2_SKILL_CODE_TO_SLOT: Record<string, number> = {
+  Numpad1: 0,
+  Numpad2: 1,
+  Numpad3: 2,
+  Numpad4: 3,
+  Numpad5: 4,
+  Numpad6: 5,
 };
 
 export interface KeyboardInputCallbacks {
@@ -48,17 +63,29 @@ export interface KeyboardInputCallbacks {
 }
 
 /**
- * Zero-React-re-render Keyboard Input Manager using physical `event.code`.
- * Supports simultaneous multi-key holds (W+D+J+K), eliminates IME/CapsLock issues,
- * and clears held keys safely on blur/tab switch.
+ * Dual-player, zero-React-re-render Keyboard Input Manager using physical `event.code`.
+ * - Separates P1 (WASD + J K L U I O + Space) and P2 (Arrows + Numpad1..6 + Numpad0/RShift).
+ * - Blocks OS key-repeat & held-key re-triggers via `activeActionCodes`.
+ * - Prevents browser scrolling on Space / Arrow / Numpad keys.
+ * - Clears all held movement and queued actions safely on blur/tab switch.
  */
 export class KeyboardInputManager {
-  private heldCodes = new Set<string>();
-  private attackQueued = false;
-  private dodgeQueued = false;
-  private skillQueue: number[] = [];
-  private pointerMoveX = 0;
-  private pointerMoveY = 0;
+  private mode: GameMode = 'AI';
+
+  private p1HeldCodes = new Set<string>();
+  private p2HeldCodes = new Set<string>();
+  private activeActionCodes = new Set<string>();
+
+  private p1AttackQueued = false;
+  private p1DodgeQueued = false;
+  private p1SkillQueue: number[] = [];
+  private p1PointerMoveX = 0;
+  private p1PointerMoveY = 0;
+
+  private p2AttackQueued = false;
+  private p2DodgeQueued = false;
+  private p2SkillQueue: number[] = [];
+
   private eventCount = 0;
   private attached = false;
   private callbacks: KeyboardInputCallbacks;
@@ -74,12 +101,27 @@ export class KeyboardInputManager {
     this.eventCount += 1;
     this.callbacks.onUnlockAudio();
 
-    if (MOVEMENT_CODES.has(code)) {
-      this.heldCodes.add(code);
+    // Movement holds (independent per player)
+    if (P1_MOVEMENT_CODES.has(code)) {
+      this.p1HeldCodes.add(code);
       return;
     }
 
-    if (e.repeat) return;
+    if (P2_MOVEMENT_CODES.has(code)) {
+      if (this.mode === 'LOCAL_2P') {
+        this.p2HeldCodes.add(code);
+      } else {
+        // Single player AI mode preserves Arrow key comfort for P1
+        this.p1HeldCodes.add(code);
+      }
+      return;
+    }
+
+    // Strict anti-hold protection: ignore repeat events and already-held physical action keys
+    if (e.repeat || this.activeActionCodes.has(code)) {
+      return;
+    }
+    this.activeActionCodes.add(code);
 
     if (code === 'Escape') {
       e.preventDefault();
@@ -99,18 +141,46 @@ export class KeyboardInputManager {
 
     if (!this.callbacks.isFighting()) return;
 
-    if (code === 'KeyJ') {
-      this.attackQueued = true;
-    } else if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') {
-      this.dodgeQueued = true;
-    } else if (code in SKILL_CODE_TO_SLOT) {
-      this.enqueueSkill(SKILL_CODE_TO_SLOT[code]);
+    // Player 1 discrete actions (strictly P1)
+    if (code in P1_SKILL_CODE_TO_SLOT) {
+      this.enqueueSkillFor(1, P1_SKILL_CODE_TO_SLOT[code]);
+      return;
+    }
+
+    if (this.mode === 'AI' && code in SINGLE_PLAYER_EXTRA_SKILL_CODES) {
+      this.enqueueSkillFor(1, SINGLE_PLAYER_EXTRA_SKILL_CODES[code]);
+      return;
+    }
+
+    if (code === 'Space' || code === 'ShiftLeft') {
+      this.p1DodgeQueued = true;
+      return;
+    }
+
+    if (this.mode === 'AI' && code === 'ShiftRight') {
+      this.p1DodgeQueued = true;
+      return;
+    }
+
+    // Player 2 discrete actions (active ONLY in LOCAL_2P mode, completely isolated from P1)
+    if (this.mode === 'LOCAL_2P') {
+      if (code in P2_SKILL_CODE_TO_SLOT) {
+        this.enqueueSkillFor(2, P2_SKILL_CODE_TO_SLOT[code]);
+        return;
+      }
+      if (code === 'Numpad0' || code === 'ShiftRight' || code === 'ControlRight') {
+        this.p2DodgeQueued = true;
+        return;
+      }
     }
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
     const code = e.code;
-    if (this.heldCodes.delete(code)) {
+    this.activeActionCodes.delete(code);
+    const d1 = this.p1HeldCodes.delete(code);
+    const d2 = this.p2HeldCodes.delete(code);
+    if (d1 || d2) {
       this.eventCount += 1;
     }
   };
@@ -127,8 +197,20 @@ export class KeyboardInputManager {
     }
   };
 
-  constructor(callbacks: KeyboardInputCallbacks) {
+  constructor(callbacks: KeyboardInputCallbacks, initialMode: GameMode = 'AI') {
     this.callbacks = callbacks;
+    this.mode = initialMode;
+  }
+
+  public setMode(mode: GameMode): void {
+    if (this.mode !== mode) {
+      this.mode = mode;
+      this.clearAll();
+    }
+  }
+
+  public getMode(): GameMode {
+    return this.mode;
   }
 
   public attach(): void {
@@ -151,53 +233,67 @@ export class KeyboardInputManager {
   }
 
   public setPointerMovement(x: number, y: number): void {
-    this.pointerMoveX = x;
-    this.pointerMoveY = y;
+    this.p1PointerMoveX = x;
+    this.p1PointerMoveY = y;
   }
 
-  public queueAttack(): void {
-    this.eventCount += 1;
-    this.attackQueued = true;
-  }
-
-  public queueDodge(): void {
-    this.eventCount += 1;
-    this.dodgeQueued = true;
-  }
-
-  private enqueueSkill(slotIndex: number): void {
-    if (this.skillQueue.length < 4 && !this.skillQueue.includes(slotIndex)) {
-      this.skillQueue.push(slotIndex);
+  private enqueueSkillFor(playerIndex: 1 | 2, slotIndex: number): void {
+    const q = playerIndex === 1 ? this.p1SkillQueue : this.p2SkillQueue;
+    if (q.length < 6 && !q.includes(slotIndex)) {
+      q.push(slotIndex);
     }
   }
 
+  public queueAttack(): void {
+    this.queuePlayerSkill(1, 0);
+  }
+
+  public queueDodge(): void {
+    this.queuePlayerDodge(1);
+  }
+
   public queueSkill(slotIndex: number): void {
+    this.queuePlayerSkill(1, slotIndex);
+  }
+
+  public queuePlayerSkill(playerIndex: 1 | 2, slotIndex: number): void {
     this.eventCount += 1;
-    this.enqueueSkill(slotIndex);
+    this.enqueueSkillFor(playerIndex, slotIndex);
+  }
+
+  public queuePlayerDodge(playerIndex: 1 | 2): void {
+    this.eventCount += 1;
+    if (playerIndex === 1) this.p1DodgeQueued = true;
+    else this.p2DodgeQueued = true;
   }
 
   public clearAll(): void {
-    this.heldCodes.clear();
-    this.pointerMoveX = 0;
-    this.pointerMoveY = 0;
-    this.attackQueued = false;
-    this.dodgeQueued = false;
-    this.skillQueue.length = 0;
+    this.p1HeldCodes.clear();
+    this.p2HeldCodes.clear();
+    this.activeActionCodes.clear();
+    this.p1PointerMoveX = 0;
+    this.p1PointerMoveY = 0;
+    this.p1AttackQueued = false;
+    this.p1DodgeQueued = false;
+    this.p1SkillQueue.length = 0;
+    this.p2AttackQueued = false;
+    this.p2DodgeQueued = false;
+    this.p2SkillQueue.length = 0;
   }
 
   public getInputEventCount(): number {
     return this.eventCount;
   }
 
-  public getMovementVector(out: {moveX: number; moveY: number}): void {
-    let mx = this.pointerMoveX;
-    let my = this.pointerMoveY;
-    const held = this.heldCodes;
+  public getPlayer1MovementVector(out: {moveX: number; moveY: number}): void {
+    let mx = this.p1PointerMoveX;
+    let my = this.p1PointerMoveY;
+    const held = this.p1HeldCodes;
 
-    if (held.has('KeyW') || held.has('ArrowUp')) my -= 1;
-    if (held.has('KeyS') || held.has('ArrowDown')) my += 1;
-    if (held.has('KeyA') || held.has('ArrowLeft')) mx -= 1;
-    if (held.has('KeyD') || held.has('ArrowRight')) mx += 1;
+    if (held.has('KeyW') || (this.mode === 'AI' && held.has('ArrowUp'))) my -= 1;
+    if (held.has('KeyS') || (this.mode === 'AI' && held.has('ArrowDown'))) my += 1;
+    if (held.has('KeyA') || (this.mode === 'AI' && held.has('ArrowLeft'))) mx -= 1;
+    if (held.has('KeyD') || (this.mode === 'AI' && held.has('ArrowRight'))) mx += 1;
 
     const lenSq = mx * mx + my * my;
     if (lenSq > 1) {
@@ -209,20 +305,71 @@ export class KeyboardInputManager {
     out.moveY = my;
   }
 
-  public drainActions(outSkills: number[]): {attack: boolean; dodge: boolean} {
-    const attack = this.attackQueued;
-    const dodge = this.dodgeQueued;
-    this.attackQueued = false;
-    this.dodgeQueued = false;
+  public getPlayer2MovementVector(out: {moveX: number; moveY: number}): void {
+    if (this.mode !== 'LOCAL_2P') {
+      out.moveX = 0;
+      out.moveY = 0;
+      return;
+    }
+
+    let mx = 0;
+    let my = 0;
+    const held = this.p2HeldCodes;
+
+    if (held.has('ArrowUp')) my -= 1;
+    if (held.has('ArrowDown')) my += 1;
+    if (held.has('ArrowLeft')) mx -= 1;
+    if (held.has('ArrowRight')) mx += 1;
+
+    const lenSq = mx * mx + my * my;
+    if (lenSq > 1) {
+      const invLen = 1 / Math.sqrt(lenSq);
+      mx *= invLen;
+      my *= invLen;
+    }
+    out.moveX = mx;
+    out.moveY = my;
+  }
+
+  public getMovementVector(out: {moveX: number; moveY: number}): void {
+    this.getPlayer1MovementVector(out);
+  }
+
+  public drainPlayer1Actions(outSkills: number[]): DrainedActions {
+    const attack = this.p1AttackQueued;
+    const dodge = this.p1DodgeQueued;
+    this.p1AttackQueued = false;
+    this.p1DodgeQueued = false;
 
     outSkills.length = 0;
-    if (this.skillQueue.length > 0) {
-      for (let i = 0; i < this.skillQueue.length; i++) {
-        outSkills.push(this.skillQueue[i]);
+    if (this.p1SkillQueue.length > 0) {
+      for (let i = 0; i < this.p1SkillQueue.length; i++) {
+        outSkills.push(this.p1SkillQueue[i]);
       }
-      this.skillQueue.length = 0;
+      this.p1SkillQueue.length = 0;
     }
 
     return {attack, dodge};
+  }
+
+  public drainPlayer2Actions(outSkills: number[]): DrainedActions {
+    const attack = this.p2AttackQueued;
+    const dodge = this.p2DodgeQueued;
+    this.p2AttackQueued = false;
+    this.p2DodgeQueued = false;
+
+    outSkills.length = 0;
+    if (this.p2SkillQueue.length > 0) {
+      for (let i = 0; i < this.p2SkillQueue.length; i++) {
+        outSkills.push(this.p2SkillQueue[i]);
+      }
+      this.p2SkillQueue.length = 0;
+    }
+
+    return {attack, dodge};
+  }
+
+  public drainActions(outSkills: number[]): DrainedActions {
+    return this.drainPlayer1Actions(outSkills);
   }
 }

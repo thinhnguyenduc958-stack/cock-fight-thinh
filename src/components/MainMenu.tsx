@@ -21,10 +21,12 @@ import {
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {getClaimableMissionsCount, getXpForNextLevel} from '../data/progression';
-import {ARENA_MAPS, ARENA_TIERS, COMBAT_SKILLS, ROOSTER_MAP} from '../data/roosters';
+import {AI_DIFFICULTIES, AI_DIFFICULTY_MAP, ARENA_MAPS, ARENA_TIERS, ROOSTER_MAP} from '../data/roosters';
+import {getRoosterSkills} from '../game/skills/registry';
 import {isTextInputFocused, ResolvedLayout} from '../hooks/useDeviceLayout';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 import {
+  AIDifficulty,
   ArenaMapId,
   GameSettings,
   PlayerProfileSummary,
@@ -41,9 +43,12 @@ interface MainMenuProps {
   layout: ResolvedLayout;
   onNavigate: (screen: ScreenId) => void;
   onSelectTier: (tierId: string) => void;
+  onSelectAIDifficulty?: (diff: AIDifficulty) => void;
   onSelectMap: (mapId: ArenaMapId) => void;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onStartBattle: () => void;
+  onOpenModeSelect?: () => void;
+  onStartLocal2P?: () => void;
   onCreateProfile: (username: string) => void;
   onSwitchProfile: (playerId: string) => void;
   onRenameProfile: (newUsername: string) => void;
@@ -56,9 +61,12 @@ export function MainMenu({
   layout,
   onNavigate,
   onSelectTier,
+  onSelectAIDifficulty,
   onSelectMap,
   onUpdateSettings,
   onStartBattle,
+  onOpenModeSelect,
+  onStartLocal2P,
   onCreateProfile,
   onSwitchProfile,
   onRenameProfile,
@@ -71,11 +79,21 @@ export function MainMenu({
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
   const selectedTier =
     ARENA_TIERS.find((t) => t.id === progress.selectedTierId) || ARENA_TIERS[0];
+  const selectedAIDifficulty = progress.selectedAIDifficulty || 'NORMAL';
+  const activeDiff = AI_DIFFICULTY_MAP[selectedAIDifficulty] || AI_DIFFICULTY_MAP.NORMAL;
   const selectedMap = ARENA_MAPS.find((m) => m.id === progress.selectedMapId) || ARENA_MAPS[0];
   const xpNeeded = getXpForNextLevel(progress.level);
   const xpPct = Math.min(100, Math.round((progress.xp / xpNeeded) * 100));
   const claimableCount = getClaimableMissionsCount(progress);
   const isDesktop = layout === 'desktop';
+
+  const handlePrimaryPlay = () => {
+    if (onOpenModeSelect) {
+      onOpenModeSelect();
+    } else {
+      onStartBattle();
+    }
+  };
 
   // Enter key confirms Play Now when no modal/input is active
   useEffect(() => {
@@ -393,41 +411,44 @@ export function MainMenu({
                 </div>
               </div>
 
-              {/* AI Difficulty Picker */}
+              {/* AI Difficulty Picker (EASY / NORMAL / HARD) */}
               <div>
                 <div className="flex items-center justify-between text-xs font-extrabold text-stone-700 mb-1.5">
                   <span className="flex items-center gap-1.5">
                     <Trophy className="w-4 h-4 text-amber-700" />
-                    <span>Cấp Độ AI</span>
+                    <span>Độ Khó AI</span>
                   </span>
                   <span className="tabular-nums text-amber-800">
-                    Thưởng thắng: +{selectedTier.rewardCoins} xu · +{selectedTier.rewardXp} XP
+                    Thưởng thắng: +{activeDiff.rewardCoins} xu · +{activeDiff.rewardXp} XP
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {ARENA_TIERS.map((t) => {
-                    const active = t.id === selectedTier.id;
+                <div className="grid grid-cols-3 gap-2">
+                  {AI_DIFFICULTIES.map((d) => {
+                    const active = d.id === selectedAIDifficulty;
                     return (
                       <button
-                        key={t.id}
+                        key={d.id}
                         type="button"
                         onClick={() => {
                           soundEngine.playClick();
-                          onSelectTier(t.id);
+                          onSelectAIDifficulty?.(d.id);
+                          onSelectTier(d.tierId);
                         }}
-                        className={`px-2.5 py-2 rounded-xl border-2 text-left transition-all hover:-translate-y-0.5 ${
+                        className={`px-3 py-2 rounded-xl border-2 text-left transition-all hover:-translate-y-0.5 ${
                           active
                             ? 'bg-orange-500 text-white border-stone-900 shadow-[0_3px_0_#1c1917]'
                             : 'bg-white/80 text-stone-800 border-amber-300 hover:bg-white'
                         }`}
                       >
-                        <div className="font-display text-xs font-extrabold truncate">{t.name}</div>
+                        <div className="font-display text-xs font-extrabold truncate">
+                          {d.englishName} · {d.name}
+                        </div>
                         <div
-                          className={`text-[10px] truncate ${
+                          className={`text-[10px] truncate tabular-nums ${
                             active ? 'text-amber-100' : 'text-stone-500'
                           }`}
                         >
-                          +{t.rewardCoins} xu
+                          +{d.rewardCoins} xu · +{d.rewardXp} XP
                         </div>
                       </button>
                     );
@@ -435,20 +456,39 @@ export function MainMenu({
                 </div>
               </div>
 
-              {/* Dominant Focal PLAY NOW Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playClick();
-                  onStartBattle();
-                }}
-                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-white font-display text-3xl font-extrabold border-3 border-stone-900 shadow-[0_6px_0_#1c1917] flex items-center justify-center gap-3 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all"
-              >
-                <Swords className="w-8 h-8" />
-                <span>PLAY NOW · CHIẾN NGAY</span>
-                <Play className="w-7 h-7 fill-current" />
-              </button>
+              {/* Dominant Focal PLAY / MODE SELECT Actions */}
+              <div className="grid grid-cols-[1.35fr_1fr] gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playClick();
+                    handlePrimaryPlay();
+                  }}
+                  className="py-3.5 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all whitespace-nowrap"
+                >
+                  <Swords className="w-6 h-6 shrink-0" />
+                  <span>CHỌN CHẾ ĐỘ</span>
+                  <Play className="w-5 h-5 fill-current shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playClick();
+                    if (onStartLocal2P) {
+                      onStartLocal2P();
+                    } else {
+                      handlePrimaryPlay();
+                    }
+                  }}
+                  className="py-3.5 px-4 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-display text-lg font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 transition-all whitespace-nowrap"
+                >
+                  <Users className="w-5 h-5 shrink-0" />
+                  <span>ĐẤU 2 NGƯỜI</span>
+                </button>
+              </div>
             </section>
 
             {/* RIGHT COMMAND DECK: 7 Menu Modules + PC Quick Guide */}
@@ -469,7 +509,7 @@ export function MainMenu({
                         Người chơi mới? Xem Hướng Dẫn Điều Khiển!
                       </div>
                       <div className="text-[11px] text-indigo-100">
-                        Học nhanh WASD, đòn đánh J và 5 tuyệt kỹ K L U I O
+                        Học nhanh WASD và 6 kỹ năng riêng J K L U I O
                       </div>
                     </div>
                   </div>
@@ -522,7 +562,7 @@ export function MainMenu({
                     Điều Khiển Bàn Phím PC
                   </div>
                   <div className="text-[11px] text-stone-300 mt-0.5">
-                    <strong>WASD</strong> Di chuyển · <strong>J</strong> Đánh · <strong>Space</strong> Né · <strong>K L U I O</strong> Tuyệt kỹ · <strong>ESC</strong> Dừng
+                    <strong>WASD</strong> Di chuyển · <strong>Space</strong> Né · <strong>J K L U I O</strong> 6 Kỹ năng riêng · <strong>ESC</strong> Dừng
                   </div>
                 </div>
                 <button
@@ -580,9 +620,11 @@ export function MainMenu({
                 {selectedRooster.name}
               </h2>
               <p className="text-[11px] text-stone-600 truncate mt-0.5">
-                Sở trường:{' '}
+                6 Tuyệt kỹ:{' '}
                 <strong className="text-stone-900">
-                  {selectedRooster.combatSkills.map((id) => COMBAT_SKILLS[id].name).join(' · ')}
+                  {getRoosterSkills(selectedRooster.id)
+                    .map((sk) => `${sk.key}:${sk.name}`)
+                    .join(' · ')}
                 </strong>
               </p>
               <button
@@ -667,19 +709,20 @@ export function MainMenu({
                 Độ Khó AI
               </span>
               <span className="tabular-nums text-amber-300">
-                Thưởng: +{selectedTier.rewardCoins} xu
+                Thưởng: +{activeDiff.rewardCoins} xu
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ARENA_TIERS.map((t) => {
-                const active = t.id === selectedTier.id;
+            <div className="grid grid-cols-3 gap-1.5">
+              {AI_DIFFICULTIES.map((d) => {
+                const active = d.id === selectedAIDifficulty;
                 return (
                   <button
-                    key={t.id}
+                    key={d.id}
                     type="button"
                     onClick={() => {
                       soundEngine.playClick();
-                      onSelectTier(t.id);
+                      onSelectAIDifficulty?.(d.id);
+                      onSelectTier(d.tierId);
                     }}
                     className={`text-left px-2.5 py-1.5 rounded-2xl border-2 transition-all ${
                       active
@@ -688,14 +731,14 @@ export function MainMenu({
                     }`}
                   >
                     <div className="font-display text-xs font-extrabold leading-tight truncate">
-                      {t.name}
+                      {d.englishName}
                     </div>
                     <div
                       className={`text-[10px] font-semibold truncate ${
                         active ? 'text-amber-100' : 'text-stone-500'
                       }`}
                     >
-                      {t.subtitle}
+                      {d.name} · +{d.rewardCoins}xu
                     </div>
                   </button>
                 );
@@ -703,19 +746,19 @@ export function MainMenu({
             </div>
           </section>
 
-          {/* Dominant PLAY NOW CTA */}
+          {/* Dominant Mode Select + Play CTA */}
           <div className="pt-1 pb-1">
             <button
               type="button"
               onClick={() => {
                 soundEngine.unlock();
                 soundEngine.playClick();
-                onStartBattle();
+                handlePrimaryPlay();
               }}
               className="w-full py-3 px-6 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-2.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all"
             >
               <Swords className="w-7 h-7" />
-              <span>PLAY NOW</span>
+              <span>CHỌN CHẾ ĐỘ ĐẤU</span>
               <Play className="w-6 h-6 fill-current" />
             </button>
           </div>

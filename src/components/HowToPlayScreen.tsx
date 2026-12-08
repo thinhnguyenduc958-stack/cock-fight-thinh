@@ -12,10 +12,11 @@ import {
   Zap,
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
-import {ALL_COMBAT_SKILL_ORDER, COMBAT_SKILLS, ROOSTER_MAP, SKILL_KEY_MAP} from '../data/roosters';
+import {ROOSTER_MAP} from '../data/roosters';
 import {drawTopDownRooster} from '../game/renderer';
-import {CombatSkillId, RoosterDefinition} from '../types/game';
-import {CombatSkillIcon} from './SkillIcon';
+import {getRoosterSkills} from '../game/skills/registry';
+import {CharacterSkillDef, RoosterDefinition} from '../types/game';
+import {CharacterSkillIcon} from './SkillIcon';
 
 interface HowToPlayScreenProps {
   rooster: RoosterDefinition;
@@ -26,14 +27,6 @@ interface HowToPlayScreenProps {
 
 const TOTAL_PAGES = 5;
 
-const SKILL_DEMO_STATS: Record<CombatSkillId, {potency: string; key: string}> = {
-  FIRE_DASH: {potency: '155% ST cơ bản + đẩy lùi', key: 'K'},
-  THUNDER_STRIKE: {potency: '178% ST + choáng 0.75s', key: 'L'},
-  IRON_SHIELD: {potency: 'Giảm 55% ST nhận trong 3.5s', key: 'U'},
-  WIND_SPIN: {potency: '152% ST diện rộng + hất văng', key: 'I'},
-  HEALING_AURA: {potency: 'Hồi ngay 22% máu tối đa (2 lần/trận)', key: 'O'},
-};
-
 function TutorialDemoCanvas({
   mode,
   rooster,
@@ -41,7 +34,7 @@ function TutorialDemoCanvas({
 }: {
   mode: 'movement' | 'combat' | 'skill';
   rooster: RoosterDefinition;
-  activeSkill: CombatSkillId;
+  activeSkill: CharacterSkillDef;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dummy = ROOSTER_MAP.iron;
@@ -165,15 +158,16 @@ function TutorialDemoCanvas({
         }
       } else {
         const cycle = t % 2.0;
+        const arch = activeSkill.archetype;
         const px =
-          activeSkill === 'FIRE_DASH'
+          arch === 'dash' || arch === 'blink'
             ? w * 0.25 + Math.min(1, cycle / 0.6) * (w * 0.42)
             : w * 0.36;
         const py = h * 0.54;
         const ex = w * 0.72;
         const ey = h * 0.54;
 
-        if (activeSkill !== 'IRON_SHIELD' && activeSkill !== 'HEALING_AURA') {
+        if (arch !== 'shield' && arch !== 'heal') {
           drawTopDownRooster(ctx, dummy, {
             x: ex,
             y: ey,
@@ -186,6 +180,8 @@ function TutorialDemoCanvas({
             isStealth: false,
             isPlayer: false,
             squashFactor: 0,
+            elapsedTime: t,
+            animState: cycle > 0.45 && cycle < 0.75 ? 'hit' : 'idle',
           });
         }
 
@@ -197,35 +193,29 @@ function TutorialDemoCanvas({
           walkCycle: t * 8,
           isAttacking: cycle < 0.7,
           isHitFlash: false,
-          isShielded: activeSkill === 'IRON_SHIELD',
+          isShielded: arch === 'shield',
           isStealth: false,
           isPlayer: true,
           squashFactor: 0,
+          elapsedTime: t,
+          animState: cycle < 0.7 ? 'skill' : 'idle',
         });
 
-        // Skill VFX preview
         const fxAlpha = Math.max(0, 1 - cycle / 1.2);
-        if (activeSkill === 'FIRE_DASH') {
-          ctx.fillStyle = `rgba(249, 115, 22, ${fxAlpha * 0.75})`;
+        if (arch === 'dash' || arch === 'blink') {
+          ctx.fillStyle = activeSkill.accentColor;
+          ctx.globalAlpha = fxAlpha * 0.75;
           ctx.beginPath();
           ctx.arc(px - 26, py, 16, 0, Math.PI * 2);
           ctx.fill();
-        } else if (activeSkill === 'THUNDER_STRIKE' && cycle < 0.85) {
-          ctx.strokeStyle = '#38BDF8';
-          ctx.lineWidth = 5;
+          ctx.globalAlpha = 1;
+        } else if (arch === 'projectile') {
+          const bx = px + 24 + ((cycle / 1.1) % 1) * (ex - px - 24);
+          ctx.fillStyle = activeSkill.accentColor;
           ctx.beginPath();
-          ctx.moveTo(ex - 10, 12);
-          ctx.lineTo(ex + 8, ey - 35);
-          ctx.lineTo(ex - 6, ey - 16);
-          ctx.lineTo(ex, ey);
-          ctx.stroke();
-        } else if (activeSkill === 'WIND_SPIN') {
-          ctx.strokeStyle = `rgba(16, 185, 129, ${Math.max(0.2, fxAlpha)})`;
-          ctx.lineWidth = 6;
-          ctx.beginPath();
-          ctx.arc(px, py, 32 + (cycle % 0.9) * 48, 0, Math.PI * 1.75);
-          ctx.stroke();
-        } else if (activeSkill === 'HEALING_AURA') {
+          ctx.arc(bx, py, 12, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (arch === 'heal') {
           ctx.strokeStyle = '#4ADE80';
           ctx.fillStyle = 'rgba(74, 222, 128, 0.22)';
           ctx.lineWidth = 3;
@@ -233,6 +223,22 @@ function TutorialDemoCanvas({
           ctx.arc(px, py, 32 + Math.sin(t * 7) * 4, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
+        } else if (arch === 'zone' || arch === 'ultimate' || arch === 'cone' || arch === 'summon') {
+          ctx.strokeStyle = activeSkill.accentColor;
+          ctx.globalAlpha = Math.max(0.25, fxAlpha);
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 22 + (cycle % 0.9) * 34, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.strokeStyle = activeSkill.accentColor;
+          ctx.globalAlpha = Math.max(0.25, fxAlpha);
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.arc(px + 20, py, 36, -0.9, 0.9);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
         }
       }
 
@@ -259,9 +265,11 @@ export function HowToPlayScreen({
   onComplete,
   onStartBattle,
 }: HowToPlayScreenProps) {
+  const roosterSkills = getRoosterSkills(rooster.id);
   const [page, setPage] = useState(0);
-  const [selectedDemoSkill, setSelectedDemoSkill] = useState<CombatSkillId>('FIRE_DASH');
+  const [selectedSkillIdx, setSelectedSkillIdx] = useState(1);
   const [activeKeyPulse, setActiveKeyPulse] = useState(0);
+  const activeDemoSkill = roosterSkills[selectedSkillIdx] || roosterSkills[0];
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -378,7 +386,7 @@ export function HowToPlayScreen({
         {/* Page 1: Movement */}
         {page === 0 && (
           <div className="rounded-3xl bg-[#FFFBEB] border-2 border-stone-900 shadow-[0_4px_0_#1c1917] p-4 space-y-4">
-            <TutorialDemoCanvas mode="movement" rooster={rooster} activeSkill="FIRE_DASH" />
+            <TutorialDemoCanvas mode="movement" rooster={rooster} activeSkill={activeDemoSkill} />
 
             <div className="flex flex-col sm:flex-row items-center gap-4">
               {/* WASD Cluster */}
@@ -406,13 +414,16 @@ export function HowToPlayScreen({
 
               <div className="space-y-1.5 text-center sm:text-left">
                 <div className="font-display text-base font-extrabold text-stone-900">
-                  Use WASD to move your rooster around the arena.
+                  Dùng WASD để điều khiển chiến kê linh hoạt.
                 </div>
                 <p className="text-xs text-stone-700 leading-relaxed">
                   Nhấn giữ <strong>W / A / S / D</strong> để di chuyển 4 hướng, hoặc nhấn kết hợp 2 phím (ví dụ <strong>W+D</strong>) để chạy chéo với tốc độ chuẩn hóa.
                 </p>
                 <p className="text-xs font-bold text-sky-800">
                   Mẹo: Nhấn thêm <strong>Space</strong> hoặc <strong>Shift</strong> để lướt né đòn (có miễn nhiễm sát thương chớp nhoáng).
+                </p>
+                <p className="text-xs font-bold text-rose-800">
+                  Chế độ Đấu 2 Người: Player 1 dùng <strong>WASD + J K L U I O</strong> · Player 2 dùng <strong>Phím Mũi Tên + Numpad 1–6</strong>.
                 </p>
               </div>
             </div>
@@ -422,22 +433,22 @@ export function HowToPlayScreen({
         {/* Page 2: Combat */}
         {page === 1 && (
           <div className="rounded-3xl bg-[#FFFBEB] border-2 border-stone-900 shadow-[0_4px_0_#1c1917] p-4 space-y-4">
-            <TutorialDemoCanvas mode="combat" rooster={rooster} activeSkill="FIRE_DASH" />
+            <TutorialDemoCanvas mode="combat" rooster={rooster} activeSkill={activeDemoSkill} />
 
             <div className="flex flex-col sm:flex-row items-center gap-4">
               <div className="px-5 py-3 rounded-2xl bg-rose-500 text-white border-2 border-stone-900 shadow-[0_4px_0_#1c1917] font-display text-lg font-extrabold shrink-0 flex items-center gap-2">
                 <Swords className="w-5 h-5" />
-                <span>J – BASIC ATTACK</span>
+                <span>J – {roosterSkills[0]?.name || 'ĐÁNH THƯỜNG'}</span>
               </div>
               <div className="space-y-1.5 text-center sm:text-left">
                 <div className="font-display text-base font-extrabold text-stone-900">
-                  Đánh thường cận chiến & tích Năng Lượng
+                  Đòn cơ bản riêng & tích Năng Lượng
                 </div>
                 <p className="text-xs text-stone-700 leading-relaxed">
-                  Nhấn phím <strong>J</strong> để lao nhẹ về hướng đối thủ và tung cú mổ cự ly gần. Mỗi đòn trúng đích sẽ hồi <strong>+11 Năng Lượng</strong> giúp bạn tung kỹ năng đặc biệt liên tiếp.
+                  Nhấn phím <strong>J</strong> để tung chiêu cơ bản của <strong>{rooster.name}</strong>. Mỗi đòn trúng đích sẽ hồi thêm <strong>Năng Lượng</strong> giúp bạn tung bộ 5 tuyệt kỹ tiếp theo.
                 </p>
                 <p className="text-xs font-bold text-amber-800">
-                  Kết hợp: <strong>J (Đánh thường) → K (Hỏa Tốc)</strong> để kích hoạt chuỗi Combo sát thương cao!
+                  Kết hợp: <strong>J → K → L</strong> hoặc <strong>Né → U/I/O</strong> để kích hoạt chuỗi Combo!
                 </p>
               </div>
             </div>
@@ -450,23 +461,21 @@ export function HowToPlayScreen({
             <TutorialDemoCanvas
               mode="skill"
               rooster={rooster}
-              activeSkill={selectedDemoSkill}
+              activeSkill={activeDemoSkill}
             />
             <div className="text-[11px] font-bold text-stone-600 text-center">
-              Chọn từng kỹ năng bên dưới để xem mô phỏng trực tiếp:
+              Bộ 6 kỹ năng riêng của {rooster.name} — chạm từng kỹ năng để xem mô phỏng:
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {ALL_COMBAT_SKILL_ORDER.map((sid) => {
-                const def = COMBAT_SKILLS[sid];
-                const info = SKILL_DEMO_STATS[sid];
-                const active = selectedDemoSkill === sid;
+              {roosterSkills.map((sk, idx) => {
+                const active = selectedSkillIdx === idx;
                 return (
                   <button
-                    key={sid}
+                    key={sk.id}
                     type="button"
                     onClick={() => {
                       soundEngine.playClick();
-                      setSelectedDemoSkill(sid);
+                      setSelectedSkillIdx(idx);
                     }}
                     className={`text-left rounded-2xl border-2 p-2.5 flex items-start gap-2.5 transition-all ${
                       active
@@ -476,19 +485,19 @@ export function HowToPlayScreen({
                   >
                     <div
                       className="w-10 h-10 rounded-xl border-2 border-stone-900 flex items-center justify-center shrink-0 text-stone-950 font-display font-extrabold"
-                      style={{backgroundColor: def.accentColor}}
+                      style={{backgroundColor: sk.accentColor}}
                     >
-                      <CombatSkillIcon skillId={sid} className="w-5 h-5" />
+                      <CharacterSkillIcon iconId={sk.iconId} className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="font-display text-xs font-extrabold text-stone-900 truncate">
-                        {SKILL_KEY_MAP[sid]} – {def.codeName} ({def.name})
+                        {sk.key} – {sk.name}
                       </div>
                       <p className="text-[11px] text-stone-600 leading-snug mt-0.5">
-                        {def.description}
+                        {sk.shortDesc}
                       </p>
                       <div className="text-[10px] font-extrabold text-orange-800 mt-1 tabular-nums">
-                        {info.potency} · Hồi {def.cooldown}s
+                        {sk.energyCost === 0 ? `+${sk.energyGainOnHit ?? 11} NL` : `${sk.energyCost} NL`} · Hồi {sk.cooldown}s
                       </div>
                     </div>
                   </button>

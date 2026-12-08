@@ -4,8 +4,10 @@ import {soundEngine} from './audio/soundEngine';
 import {ArenaScreen} from './components/ArenaScreen';
 import {CollectionScreen} from './components/CollectionScreen';
 import {HowToPlayScreen} from './components/HowToPlayScreen';
+import {Local2PSetupScreen} from './components/Local2PSetupScreen';
 import {MainMenu} from './components/MainMenu';
 import {MissionsScreen} from './components/MissionsScreen';
+import {ModeSelectScreen} from './components/ModeSelectScreen';
 import {RoosterSelectScreen} from './components/RoosterSelectScreen';
 import {SettingsScreen} from './components/SettingsScreen';
 import {ShopScreen} from './components/ShopScreen';
@@ -14,6 +16,7 @@ import {
   ACHIEVEMENTS,
   applyMatchOutcome,
   applyXpAndCoins,
+  createDefaultCharacterSkillLevels,
   createPlayerProfile,
   DAILY_MISSIONS,
   deletePlayerProfile,
@@ -31,11 +34,14 @@ import {
   switchActivePlayer,
 } from './data/progression';
 import {ARENA_TIERS, ROOSTER_MAP} from './data/roosters';
+import {getRoosterSkillById} from './game/skills/registry';
 import {useDeviceLayout} from './hooks/useDeviceLayout';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {
+  AIDifficulty,
   ArenaMapId,
   CombatSkillId,
+  GameMode,
   GameSettings,
   MatchResult,
   PlayerProfileSummary,
@@ -48,6 +54,8 @@ import {
 
 const SCREEN_TO_PATH: Record<ScreenId, string> = {
   MENU: '/',
+  MODE_SELECT: '/mode',
+  LOCAL_2P_SETUP: '/local-2p',
   PLAY: '/play',
   ROOSTER_SELECT: '/roosters',
   SKILL_UPGRADE: '/skill-upgrade',
@@ -99,6 +107,11 @@ class GameErrorBoundary extends Component<{children: React.ReactNode}, ErrorBoun
 function AppContent() {
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [profiles, setProfiles] = useState<PlayerProfileSummary[]>(() => listPlayerProfiles());
+  const [activeGameMode, setActiveGameMode] = useState<GameMode>('AI');
+  const [p1LocalRoosterId, setP1LocalRoosterId] = useState<RoosterId>(
+    () => loadProgress().selectedRoosterId || 'pyro'
+  );
+  const [p2LocalRoosterId, setP2LocalRoosterId] = useState<RoosterId>('volt');
   const navigate = useNavigate();
   const {resolvedLayout} = useDeviceLayout(progress.settings.layoutMode);
   const isOnline = useOnlineStatus();
@@ -150,6 +163,18 @@ function AppContent() {
   const handleSelectTier = useCallback(
     (tierId: string) => {
       updateAndSave((prev) => ({...prev, selectedTierId: tierId}));
+    },
+    [updateAndSave]
+  );
+
+  const handleSelectAIDifficulty = useCallback(
+    (diff: AIDifficulty) => {
+      const mappedTier = diff === 'EASY' ? 'rookie' : diff === 'HARD' ? 'fighter' : 'farm';
+      updateAndSave((prev) => ({
+        ...prev,
+        selectedAIDifficulty: diff,
+        selectedTierId: mappedTier,
+      }));
     },
     [updateAndSave]
   );
@@ -289,6 +314,49 @@ function AppContent() {
     [progress, refreshProfiles]
   );
 
+  const handleUpgradeCharacterSkill = useCallback(
+    (id: RoosterId, skillId: string): boolean => {
+      if (!progress.unlockedRoosters.includes(id)) return false;
+      const def = getRoosterSkillById(skillId);
+      const legacyLv = def?.legacyLink ? progress.skillLevels[id]?.[def.legacyLink] ?? 1 : 1;
+      const curLv = progress.characterSkillLevels?.[id]?.[skillId] ?? legacyLv;
+      if (curLv >= MAX_COMBAT_SKILL_LEVEL) return false;
+      const cost = getCombatSkillUpgradeCost(curLv);
+      if (progress.coins < cost) return false;
+
+      const baseCharSkillMap =
+        progress.characterSkillLevels || createDefaultCharacterSkillLevels(progress.skillLevels);
+      const nextCharSkills = {
+        ...baseCharSkillMap[id],
+        [skillId]: curLv + 1,
+      };
+      const nextLegacyLevels = def?.legacyLink
+        ? {
+            ...progress.skillLevels[id],
+            [def.legacyLink]: Math.max(progress.skillLevels[id]?.[def.legacyLink] ?? 1, curLv + 1),
+          }
+        : progress.skillLevels[id];
+
+      const next: PlayerProgress = {
+        ...progress,
+        coins: progress.coins - cost,
+        characterSkillLevels: {
+          ...baseCharSkillMap,
+          [id]: nextCharSkills,
+        },
+        skillLevels: {
+          ...progress.skillLevels,
+          [id]: nextLegacyLevels,
+        },
+      };
+      saveProgress(next);
+      setProgress(next);
+      refreshProfiles();
+      return true;
+    },
+    [progress, refreshProfiles]
+  );
+
   const handleClaimDaily = useCallback(
     (missionId: string) => {
       const def = DAILY_MISSIONS.find((m) => m.id === missionId);
@@ -406,6 +474,9 @@ function AppContent() {
   );
 
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
+  const p1LocalRooster = ROOSTER_MAP[p1LocalRoosterId] || ROOSTER_MAP.pyro;
+  const p2LocalRooster = ROOSTER_MAP[p2LocalRoosterId] || ROOSTER_MAP.volt;
+  const selectedAIDifficulty: AIDifficulty = progress.selectedAIDifficulty || 'NORMAL';
   const selectedTier =
     ARENA_TIERS.find((t) => t.id === progress.selectedTierId) || ARENA_TIERS[0];
 
@@ -463,15 +534,65 @@ function AppContent() {
                   layout={resolvedLayout}
                   onNavigate={navigateScreen}
                   onSelectTier={handleSelectTier}
+                  onSelectAIDifficulty={handleSelectAIDifficulty}
                   onSelectMap={handleSelectMap}
                   onUpdateSettings={handleUpdateSettings}
-                  onStartBattle={() => navigateScreen('PLAY')}
+                  onStartBattle={() => {
+                    setActiveGameMode('AI');
+                    navigateScreen('PLAY');
+                  }}
+                  onOpenModeSelect={() => navigateScreen('MODE_SELECT')}
+                  onStartLocal2P={() => {
+                    setP1LocalRoosterId(progress.selectedRoosterId);
+                    navigateScreen('LOCAL_2P_SETUP');
+                  }}
                   onCreateProfile={handleCreateProfile}
                   onSwitchProfile={handleSwitchProfile}
                   onRenameProfile={handleRenameProfile}
                   onDeleteProfile={handleDeleteProfile}
                 />
               )
+            }
+          />
+          <Route
+            path="/mode"
+            element={
+              <ModeSelectScreen
+                progress={progress}
+                layout={resolvedLayout}
+                selectedDifficulty={selectedAIDifficulty}
+                onSelectDifficulty={handleSelectAIDifficulty}
+                onSelectMap={handleSelectMap}
+                onStartAI={() => {
+                  setActiveGameMode('AI');
+                  navigateScreen('PLAY');
+                }}
+                onGoToLocal2PSetup={() => {
+                  setP1LocalRoosterId(progress.selectedRoosterId);
+                  navigateScreen('LOCAL_2P_SETUP');
+                }}
+                onChangeRooster={() => navigateScreen('ROOSTER_SELECT')}
+                onBack={() => navigateScreen('MENU')}
+              />
+            }
+          />
+          <Route
+            path="/local-2p"
+            element={
+              <Local2PSetupScreen
+                layout={resolvedLayout}
+                p1RoosterId={p1LocalRoosterId}
+                p2RoosterId={p2LocalRoosterId}
+                selectedMapId={progress.selectedMapId}
+                onSelectP1Rooster={setP1LocalRoosterId}
+                onSelectP2Rooster={setP2LocalRoosterId}
+                onSelectMap={handleSelectMap}
+                onStartMatch={() => {
+                  setActiveGameMode('LOCAL_2P');
+                  navigateScreen('PLAY');
+                }}
+                onBack={() => navigateScreen('MODE_SELECT')}
+              />
             }
           />
           <Route
@@ -510,6 +631,7 @@ function AppContent() {
                 progress={progress}
                 onUpgradeSkillStat={handleUpgradeSkillStat}
                 onUpgradeCombatSkill={handleUpgradeCombatSkill}
+                onUpgradeCharacterSkill={handleUpgradeCharacterSkill}
                 onBack={() => navigateScreen('MENU')}
               />
             )}
@@ -570,15 +692,22 @@ function AppContent() {
             path="/play"
             element={
               <ArenaScreen
-                playerRooster={selectedRooster}
+                mode={activeGameMode}
+                aiDifficulty={selectedAIDifficulty}
+                playerRooster={activeGameMode === 'LOCAL_2P' ? p1LocalRooster : selectedRooster}
+                p2Rooster={activeGameMode === 'LOCAL_2P' ? p2LocalRooster : undefined}
                 playerSkillTree={progress.skillTrees[selectedRooster.id]}
                 playerSkillLevels={progress.skillLevels[selectedRooster.id]}
+                playerCharacterSkillLevels={progress.characterSkillLevels?.[selectedRooster.id]}
                 tier={selectedTier}
                 mapId={progress.selectedMapId}
                 layout={resolvedLayout}
                 settings={progress.settings}
                 onUpdateSettings={handleUpdateSettings}
                 onMatchFinish={handleMatchFinish}
+                onChangeSetup={() =>
+                  navigateScreen(activeGameMode === 'LOCAL_2P' ? 'LOCAL_2P_SETUP' : 'MODE_SELECT')
+                }
                 onExitToMenu={() => navigateScreen('MENU')}
               />
             }

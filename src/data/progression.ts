@@ -1,5 +1,6 @@
 import {
   AchievementDef,
+  AIDifficulty,
   ArenaMapId,
   CombatSkillId,
   MatchHistoryEntry,
@@ -21,12 +22,13 @@ import {
   ROOSTER_MAP,
   ROOSTERS,
 } from './roosters';
+import {getRoosterSkills} from '../game/skills/registry';
 
 const LEGACY_STORAGE_KEY = 'rooster_arena_save_v1';
 export const ACTIVE_PLAYER_KEY = 'rooster_arena_active_player_id';
 export const PROFILES_INDEX_KEY = 'rooster_arena_profiles_index';
 export const PLAYER_DATA_PREFIX = 'rooster_arena_player_';
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
 const MAX_MATCH_HISTORY = 30;
 
 export const MAX_UPGRADE_LEVEL = 5;
@@ -229,6 +231,22 @@ function createDefaultSkillLevels(): Record<RoosterId, Partial<Record<CombatSkil
   return map;
 }
 
+export function createDefaultCharacterSkillLevels(
+  legacy?: Record<RoosterId, Partial<Record<CombatSkillId, number>>>
+): Record<RoosterId, Partial<Record<string, number>>> {
+  const map = {} as Record<RoosterId, Partial<Record<string, number>>>;
+  for (const r of ROOSTERS) {
+    const defs = getRoosterSkills(r.id);
+    const charMap: Partial<Record<string, number>> = {};
+    for (const d of defs) {
+      const legacyLv = d.legacyLink ? legacy?.[r.id]?.[d.legacyLink] : undefined;
+      charMap[d.id] = legacyLv ?? 1;
+    }
+    map[r.id] = charMap;
+  }
+  return map;
+}
+
 export function generatePlayerId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `plr_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -261,12 +279,14 @@ export function createDefaultProgress(
     level: 1,
     selectedRoosterId: 'pyro',
     selectedTierId: 'rookie',
+    selectedAIDifficulty: 'NORMAL',
     selectedMapId: 'farm',
     unlockedRoosters: ['pyro'],
     upgrades: createEmptyUpgrades(),
     skillTrees: createEmptySkillTrees(),
     unlockedSkills: createDefaultUnlockedSkills(),
     skillLevels: createDefaultSkillLevels(),
+    characterSkillLevels: createDefaultCharacterSkillLevels(),
     settings: {
       musicVolume: 0.45,
       sfxVolume: 0.75,
@@ -418,6 +438,20 @@ function normalizeProgress(
     }
   }
 
+  const characterSkillLevels = createDefaultCharacterSkillLevels(skillLevels);
+  if (parsed.characterSkillLevels) {
+    for (const r of ROOSTERS) {
+      const savedMap = parsed.characterSkillLevels[r.id];
+      if (savedMap) {
+        for (const d of getRoosterSkills(r.id)) {
+          if (savedMap[d.id] !== undefined) {
+            characterSkillLevels[r.id][d.id] = clampInt(savedMap[d.id], 1, MAX_COMBAT_SKILL_LEVEL, 1);
+          }
+        }
+      }
+    }
+  }
+
   const unlocked: RoosterId[] = Array.isArray(parsed.unlockedRoosters)
     ? parsed.unlockedRoosters.filter((id): id is RoosterId => Boolean(ROOSTER_MAP[id as RoosterId]))
     : ['pyro'];
@@ -438,6 +472,17 @@ function normalizeProgress(
       ? parsed.selectedMapId
       : 'farm';
 
+  const selectedAIDifficulty: AIDifficulty =
+    parsed.selectedAIDifficulty === 'EASY' ||
+    parsed.selectedAIDifficulty === 'NORMAL' ||
+    parsed.selectedAIDifficulty === 'HARD'
+      ? parsed.selectedAIDifficulty
+      : parsed.selectedTierId === 'rookie'
+        ? 'EASY'
+        : parsed.selectedTierId === 'fighter' || parsed.selectedTierId === 'champion'
+          ? 'HARD'
+          : 'NORMAL';
+
   const dailyMatchesDate = parsed.daily?.dateKey === today;
 
   return {
@@ -450,12 +495,14 @@ function normalizeProgress(
     level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : fallback.level,
     selectedRoosterId,
     selectedTierId,
+    selectedAIDifficulty,
     selectedMapId,
     unlockedRoosters: unlocked,
     upgrades,
     skillTrees,
     unlockedSkills,
     skillLevels,
+    characterSkillLevels,
     settings: {
       musicVolume:
         typeof parsed.settings?.musicVolume === 'number'
@@ -757,14 +804,16 @@ export function getEffectiveCombatStats(
   energyRegen: number;
 } {
   const base = ROOSTER_MAP[roosterId].baseStats;
+  // Balanced for 1,500 - 2,000 HP and 2 - 4 minute dynamic matches
+  const maxHp = Math.min(2000, Math.max(1500, Math.round(1220 + base.defense * 36 + skillTree.defense * 18)));
   return {
-    attackDamage: Math.round(13 + base.power * 1.1 + skillTree.attack * 1.6),
-    maxHp: Math.round(155 + base.defense * 6 + skillTree.defense * 9),
-    damageReduction: Math.min(0.48, base.defense * 0.011 + skillTree.defense * 0.015),
-    moveSpeed: Math.round(185 + base.speed * 6.8 + skillTree.speed * 7.5),
-    maxEnergy: Math.round(90 + base.energy * 2.2 + skillTree.stamina * 6.5),
-    critChance: Math.min(0.4, 0.12 + skillTree.critical * 0.022),
-    energyRegen: Number((6.5 + base.energy * 0.3 + skillTree.recovery * 0.72).toFixed(1)),
+    attackDamage: Math.round(7.5 + base.power * 0.44 + skillTree.attack * 0.75),
+    maxHp,
+    damageReduction: Math.min(0.42, base.defense * 0.008 + skillTree.defense * 0.012),
+    moveSpeed: Math.round(192 + base.speed * 6.8 + skillTree.speed * 7.2),
+    maxEnergy: Math.round(100 + base.energy * 2.2 + skillTree.stamina * 6),
+    critChance: Math.min(0.36, 0.1 + skillTree.critical * 0.02),
+    energyRegen: Number((5.2 + base.energy * 0.16 + skillTree.recovery * 0.45).toFixed(1)),
   };
 }
 

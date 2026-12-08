@@ -1,5 +1,7 @@
 export type ScreenId =
   | 'MENU'
+  | 'MODE_SELECT'
+  | 'LOCAL_2P_SETUP'
   | 'PLAY'
   | 'ROOSTER_SELECT'
   | 'SKILL_UPGRADE'
@@ -8,6 +10,29 @@ export type ScreenId =
   | 'MISSIONS'
   | 'HOW_TO_PLAY'
   | 'SETTINGS';
+
+export type GameMode = 'AI' | 'LOCAL_2P';
+
+export type AIDifficulty = 'EASY' | 'NORMAL' | 'HARD';
+
+export interface AIDifficultyDef {
+  id: AIDifficulty;
+  name: string;
+  englishName: string;
+  subtitle: string;
+  tierId: string;
+  enemyStatMultiplier: number;
+  reactionDelaySec: number;
+  dodgeChance: number;
+  skillPrecision: number;
+  aggression: number;
+  decisionIntervalMin: number;
+  decisionIntervalMax: number;
+  comboChance: number;
+  rewardCoins: number;
+  rewardXp: number;
+  accentColor: string;
+}
 
 export type MatchPhase = 'COUNTDOWN' | 'FIGHTING' | 'PAUSED' | 'FINISHED';
 
@@ -48,6 +73,7 @@ export type SkillStatKey =
   | 'critical'
   | 'recovery';
 
+// Legacy 5-skill IDs preserved for backward-compatible saved progress migration
 export type CombatSkillId =
   | 'FIRE_DASH'
   | 'THUNDER_STRIKE'
@@ -66,11 +92,94 @@ export interface CombatSkillDef {
   accentColor: string;
 }
 
+// V6 Per-Rooster 6-Skill Architecture (J, K, L, U, I, O)
+export type CharacterSkillSlotKey = 'J' | 'K' | 'L' | 'U' | 'I' | 'O';
+
+export type SkillVisualIconId =
+  | 'claw_fire'
+  | 'fireball'
+  | 'flame_dash'
+  | 'meteor_rain'
+  | 'dragon_flame'
+  | 'phoenix_dive'
+  | 'claw_volt'
+  | 'lightning_orb'
+  | 'blink_volt'
+  | 'sky_thunder'
+  | 'thunder_field'
+  | 'thunder_god'
+  | 'claw_gale'
+  | 'wind_blade'
+  | 'gale_dash'
+  | 'feather_barrage'
+  | 'tornado'
+  | 'tempest_god'
+  | 'claw_shadow'
+  | 'dark_orb'
+  | 'shadow_step'
+  | 'shadow_spear'
+  | 'shadow_clone'
+  | 'eclipse'
+  | 'claw_iron'
+  | 'steel_cannon'
+  | 'shield_charge'
+  | 'iron_fortress'
+  | 'earth_slam'
+  | 'iron_emperor'
+  | 'claw_solar'
+  | 'solar_orb'
+  | 'solar_step'
+  | 'solar_halo'
+  | 'aurora_beam'
+  | 'sunbird_nova';
+
+export type SkillArchetype =
+  | 'melee'
+  | 'projectile'
+  | 'dash'
+  | 'blink'
+  | 'zone'
+  | 'cone'
+  | 'shield'
+  | 'heal'
+  | 'summon'
+  | 'ultimate';
+
+export interface CharacterSkillDef {
+  id: string;
+  roosterId: RoosterId;
+  slotIndex: number; // 0..5 -> J, K, L, U, I, O
+  key: CharacterSkillSlotKey;
+  name: string;
+  shortDesc: string;
+  description: string;
+  archetype: SkillArchetype;
+  iconId: SkillVisualIconId;
+  energyCost: number;
+  energyGainOnHit?: number;
+  cooldown: number;
+  telegraphDuration: number;
+  damageMultiplier: number;
+  maxCharges?: number;
+  accentColor: string;
+  secondaryColor: string;
+  legacyLink?: CombatSkillId;
+}
+
+export type FighterAnimState =
+  | 'idle'
+  | 'run'
+  | 'attack'
+  | 'skill'
+  | 'hit'
+  | 'victory'
+  | 'defeat';
+
 export interface RoosterStats {
-  power: number;   // 10-30 base attack damage
-  speed: number;   // movement pixels/sec factor
-  defense: number; // damage reduction % & max HP bonus
-  energy: number;  // energy regen & max energy bonus
+  power: number;
+  speed: number;
+  defense: number;
+  energy: number;
 }
 
 export interface RoosterPalette {
@@ -129,17 +238,17 @@ export interface ArenaTier {
 }
 
 export interface RoosterUpgrades {
-  power: number;   // 0..5 legacy mirror
-  speed: number;   // 0..5
-  defense: number; // 0..5
-  energy: number;  // 0..5
+  power: number;
+  speed: number;
+  defense: number;
+  energy: number;
 }
 
-export type RoosterSkillTree = Record<SkillStatKey, number>; // each 0..10
+export type RoosterSkillTree = Record<SkillStatKey, number>;
 
 export interface GameSettings {
-  musicVolume: number; // 0..1
-  sfxVolume: number;   // 0..1
+  musicVolume: number;
+  sfxVolume: number;
   vibration: boolean;
   quality: GraphicsQuality;
   layoutMode: LayoutMode;
@@ -204,12 +313,14 @@ export interface PlayerProgress {
   level: number;
   selectedRoosterId: RoosterId;
   selectedTierId: string;
+  selectedAIDifficulty?: AIDifficulty;
   selectedMapId: ArenaMapId;
   unlockedRoosters: RoosterId[];
   upgrades: Record<RoosterId, RoosterUpgrades>;
   skillTrees: Record<RoosterId, RoosterSkillTree>;
   unlockedSkills: Record<RoosterId, CombatSkillId[]>;
   skillLevels: Record<RoosterId, Partial<Record<CombatSkillId, number>>>;
+  characterSkillLevels?: Record<RoosterId, Partial<Record<string, number>>>;
   settings: GameSettings;
   daily: DailyMissionProgress;
   career: CareerStats;
@@ -236,7 +347,11 @@ export interface AchievementDef {
 }
 
 export interface SkillSlotRuntime {
-  id: CombatSkillId;
+  id: string;
+  key: CharacterSkillSlotKey;
+  name: string;
+  iconId: SkillVisualIconId;
+  accentColor: string;
   cooldown: number;
   cooldownMax: number;
   energyCost: number;
@@ -258,6 +373,7 @@ export interface Fighter {
   prevAngle: number;
   radius: number;
   hp: number;
+  displayHp: number;
   maxHp: number;
   energy: number;
   maxEnergy: number;
@@ -268,7 +384,9 @@ export interface Fighter {
     energyRegen: number;
     critChance: number;
   };
-  // Combat timers (seconds)
+  // Combat & anti-burst scaling
+  recentDamageTaken: number;
+  comboDecayTimer: number;
   attackCooldown: number;
   attackCooldownMax: number;
   attackWindup: number;
@@ -286,9 +404,32 @@ export interface Fighter {
   dodgeDirX: number;
   dodgeDirY: number;
 
-  // 5 Special Combat Skills (mapped to K, L, U, I, O)
+  // 6 Character-Specific Skills (J, K, L, U, I, O)
   skills: SkillSlotRuntime[];
   skillAnimTimer: number;
+  activeSkillSlot: number | null;
+  activeSkillName: string;
+  activeSkillBannerTimer: number;
+  activeSkillBannerColor: string;
+  animState: FighterAnimState;
+  animTimer: number;
+
+  // Dash / Spin / Heal / Aura / Shield runtime states
+  dashTimer: number;
+  dashDuration: number;
+  dashDirX: number;
+  dashDirY: number;
+  dashSpeedMult: number;
+  dashHasHit: boolean;
+  dashSkillId: string;
+  dashDamageMult: number;
+  dashKnockback: number;
+  dashColor: string;
+  dashSecondaryColor: string;
+  dashLeaveFlameTrail: boolean;
+  dashTrailTimer: number;
+  dashStunDuration: number;
+
   fireDashChargeTimer: number;
   fireDashTimer: number;
   fireDashDirX: number;
@@ -307,6 +448,7 @@ export interface Fighter {
   shieldHitTimer: number;
   shieldHitAngle: number;
   speedBoostTimer: number;
+  slowTimer: number;
   stealthTimer: number;
   hitFlashTimer: number;
   hitFlashColor: string;
@@ -315,12 +457,133 @@ export interface Fighter {
   stunTimer: number;
   squashTimer: number;
   walkCycle: number;
+  castLockTimer: number;
 
-  // AI specific
+  // AI specific (strictly reads visible world state with realistic reaction delay)
   aiState: AIState;
   aiDecisionTimer: number;
   aiStrafeDir: number;
   aiPatrolAngle: number;
+  aiThreatSeenTimer: number;
+  aiComboQueue: number[];
+  aiPreferredRange: number;
+}
+
+export type ProjectileStyle =
+  | 'fireball'
+  | 'lightning_orb'
+  | 'wind_blade'
+  | 'feather'
+  | 'dark_orb'
+  | 'shadow_spear'
+  | 'steel_cannon'
+  | 'solar_orb';
+
+export interface Projectile {
+  id: number;
+  ownerId: 'player' | 'enemy';
+  skillId: string;
+  style: ProjectileStyle;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  knockback: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  coreColor: string;
+  homingTurnRate: number;
+  pierce: boolean;
+  hasHit: boolean;
+  stunDuration: number;
+  slowDuration: number;
+  explodeRadius: number;
+  trailTimer: number;
+}
+
+export type HazardZoneKind =
+  | 'flame_trail'
+  | 'meteor_rain'
+  | 'thunder_field'
+  | 'tornado'
+  | 'eclipse_vortex'
+  | 'solar_sanctuary'
+  | 'dragon_cone'
+  | 'aurora_beam';
+
+export interface HazardZone {
+  id: number;
+  ownerId: 'player' | 'enemy';
+  skillId: string;
+  kind: HazardZoneKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  radius: number;
+  length: number;
+  life: number;
+  maxLife: number;
+  tickInterval: number;
+  tickTimer: number;
+  damagePerTick: number;
+  knockback: number;
+  pullForce: number;
+  slowDuration: number;
+  stunDuration: number;
+  color: string;
+  secondaryColor: string;
+}
+
+export type TelegraphShape = 'circle' | 'line' | 'cone';
+
+export interface TelegraphEffect {
+  id: number;
+  ownerId: 'player' | 'enemy';
+  skillId: string;
+  shape: TelegraphShape;
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  length: number;
+  width: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  payloadKind: string;
+  damage: number;
+  knockback: number;
+  stunDuration: number;
+  followOwner: boolean;
+  trackTarget: boolean;
+  extraCount: number;
+}
+
+export interface ShadowClone {
+  id: number;
+  ownerId: 'player' | 'enemy';
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  attackCooldown: number;
+  walkCycle: number;
+  damagePerHit: number;
+  color: string;
+  accentColor: string;
 }
 
 export type ParticleKind =
@@ -363,7 +626,7 @@ export interface TrailNode {
   alpha: number;
   life: number;
   maxLife: number;
-  kind: 'flame' | 'wind' | 'dodge';
+  kind: 'flame' | 'wind' | 'dodge' | 'shadow' | 'volt' | 'solar' | 'iron';
 }
 
 export interface FloatingText {
@@ -448,12 +711,21 @@ export interface MatchStats {
   dodgesDone: number;
   skillsUsed: number;
   maxCombo: number;
+  p2DamageDealt: number;
+  p2HitsLanded: number;
+  p2DodgesDone: number;
+  p2SkillsUsed: number;
+  p2MaxCombo: number;
   durationSec: number;
 }
 
 export interface MatchResult {
   victory: boolean;
+  winnerId?: 'player' | 'enemy';
+  mode?: GameMode;
+  aiDifficulty?: AIDifficulty;
   playerHpPercent: number;
+  p2HpPercent?: number;
   coinsEarned: number;
   xpEarned: number;
   leveledUp: boolean;
