@@ -2,11 +2,11 @@ import {
   spawnFloatingText,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const SOLAR_SKILLS: CharacterSkillModule = {
@@ -17,15 +17,15 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Nhật Trảo',
-      shortDesc: 'Trảo hoàng kim chói sáng, tích nội năng',
-      description: 'Tung cú vung trảo ánh sáng vàng rực chuẩn xác, hồi +10 nội năng khi trúng.',
+      shortDesc: 'Trảo hoàng kim hồi máu & +14 nội năng',
+      description: 'Vung trảo thái dương chói lòa, hồi nhẹ 2.5% HP và +14 nội năng khi đánh trúng.',
       archetype: 'melee',
       iconId: 'claw_solar',
       energyCost: 0,
-      energyGainOnHit: 10,
-      cooldown: 0.42,
+      energyGainOnHit: 14,
+      cooldown: 2.9,
       telegraphDuration: 0.06,
-      damageMultiplier: 1.0,
+      damageMultiplier: 1.34,
       accentColor: '#F59E0B',
       secondaryColor: '#FEF08A',
     },
@@ -130,25 +130,19 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Nhật Trảo
-        if (dist < 180) actor.angle = aimAngle;
-        actor.attackWindup = 0.06;
-        actor.attackActive = 0.14;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 138;
-        actor.vy += Math.sin(actor.angle) * 138;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 26,
-          y: actor.y + Math.sin(actor.angle) * 26,
-          angle: actor.angle,
-          radius: 64,
-          color: '#F59E0B',
+        // J: Nhật Trảo (Skill 1 radiant strike)
+        const hit = triggerSkill1LungeStrike(ctx, {
+          reach: 114,
+          lungeImpulse: 215,
+          knockback: 235,
+          slashColor: '#F59E0B',
           coreColor: '#FFFBEB',
-          life: 0.17,
-          arcSpan: Math.PI * 0.88,
-          thickness: 11,
+          particleKind: 'star',
+          sfx: 'attack_solar',
         });
-        ctx.playSkillSfx('attack_solar');
+        if (hit) {
+          ctx.applyHeal(actor, Math.max(12, Math.round(actor.maxHp * 0.025)));
+        }
         break;
       }
       case 1: {

@@ -5,6 +5,7 @@ import {
   RoosterId,
   TelegraphEffect,
 } from '../../types/game';
+import {damageBoss} from '../mapObjectsSystem';
 import {
   spawnFloatingText,
   spawnLightningBolt,
@@ -86,6 +87,103 @@ function pointToSegmentDist(
   return Math.hypot(px - bx, py - by);
 }
 
+export function triggerSkill1LungeStrike(
+  ctx: SkillExecutionContext,
+  opts: {
+    reach: number;
+    lungeImpulse: number;
+    knockback: number;
+    slashColor: string;
+    coreColor: string;
+    particleKind: 'ember' | 'spark' | 'shard' | 'leaf' | 'star';
+    sfx: string;
+    slowDuration?: number;
+    stunDuration?: number;
+    rootDuration?: number;
+    forceCrit?: boolean;
+  }
+): boolean {
+  const {world, actor, target, skill, rankScale} = ctx;
+  const dx = target.x - actor.x;
+  const dy = target.y - actor.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const aimAngle = dist < 290 ? Math.atan2(dy, dx) : actor.angle;
+  actor.angle = aimAngle;
+  actor.castLockTimer = 0.08;
+  actor.vx += Math.cos(aimAngle) * opts.lungeImpulse;
+  actor.vy += Math.sin(aimAngle) * opts.lungeImpulse;
+
+  spawnSlash(world, {
+    x: actor.x + Math.cos(aimAngle) * 30,
+    y: actor.y + Math.sin(aimAngle) * 30,
+    angle: aimAngle,
+    radius: opts.reach * 0.72,
+    color: opts.slashColor,
+    coreColor: opts.coreColor,
+    life: 0.2,
+    arcSpan: Math.PI * 0.96,
+    thickness: 13,
+  });
+  spawnShockwave(world, {
+    x: actor.x + Math.cos(aimAngle) * 24,
+    y: actor.y + Math.sin(aimAngle) * 24,
+    startRadius: 10,
+    maxRadius: 56,
+    color: opts.slashColor,
+    life: 0.18,
+    lineWidth: 5,
+  });
+  spawnParticles(
+    world,
+    actor.x + Math.cos(aimAngle) * 34,
+    actor.y + Math.sin(aimAngle) * 34,
+    7,
+    [opts.slashColor, opts.coreColor, '#FFFFFF'],
+    opts.particleKind,
+    70,
+    185,
+    3.5,
+    7.5,
+    0.26,
+    {angleCenter: aimAngle, spread: 1.5, additive: opts.particleKind !== 'leaf'}
+  );
+  ctx.playSkillSfx(opts.sfx);
+
+  let hit = false;
+  if (dist <= opts.reach + target.radius * 0.45) {
+    const angleToDef = Math.atan2(dy, dx);
+    let diff = angleToDef - aimAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (Math.abs(diff) <= 1.38) {
+      const dmg = actor.computedStats.attackDamage * skill.damageMultiplier * rankScale;
+      hit = ctx.applyDamage(
+        actor,
+        target,
+        dmg,
+        opts.knockback,
+        skill.id,
+        true,
+        Boolean(opts.forceCrit),
+        opts.stunDuration ?? 0,
+        opts.slowDuration ?? 0,
+        opts.rootDuration ?? 0,
+        0
+      );
+      if (hit && skill.energyGainOnHit) {
+        actor.energy = Math.min(actor.maxEnergy, actor.energy + skill.energyGainOnHit);
+      }
+    }
+  }
+  if (!hit && world.boss.active) {
+    const bDist = Math.hypot(world.boss.x - actor.x, world.boss.y - actor.y);
+    if (bDist <= opts.reach + world.boss.radius) {
+      damageBoss(world, actor, actor.computedStats.attackDamage * skill.damageMultiplier * rankScale, true);
+    }
+  }
+  return hit;
+}
+
 /**
  * Resolves the actual impact / payload when a skill's telegraph warning completes.
  */
@@ -95,6 +193,8 @@ export function resolveTelegraphPayload(
 ): void {
   const {world, actor, target} = ctx;
   const distToTarget = Math.hypot(target.x - tg.x, target.y - tg.y);
+  const rootDur = tg.rootDuration ?? 0;
+  const knockupDur = tg.knockupDuration ?? 0;
 
   switch (tg.payloadKind) {
     case 'PYRO_METEOR_ZONE': {
@@ -134,14 +234,13 @@ export function resolveTelegraphPayload(
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       if (Math.hypot(target.x - tg.x, target.y - tg.y) <= tg.radius + target.radius && Math.abs(diff) <= tg.width) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerShake(world, 7.5, 0.18);
       ctx.playSkillSfx('fire_impact');
       break;
     }
     case 'PYRO_PHOENIX_NOVA': {
-      // Dive actor toward landing target safely inside arena
       const cdx = tg.x - world.arenaCenterX;
       const cdy = tg.y - world.arenaCenterY;
       const maxR = world.arenaRadius - actor.radius - 8;
@@ -155,7 +254,7 @@ export function resolveTelegraphPayload(
       spawnParticles(world, tg.x, tg.y, 14, ['#F97316', '#FDE047'], 'feather', 110, 290, 6, 12, 0.62);
       ctx.applyHeal(actor, Math.round(actor.maxHp * 0.1));
       if (distToTarget <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#FED7AA', 0.28, 0.14);
       triggerShake(world, 11, 0.25);
@@ -171,7 +270,7 @@ export function resolveTelegraphPayload(
       spawnShockwave(world, {x: tg.x, y: tg.y, startRadius: 14, maxRadius: tg.radius + 14, color: '#38BDF8', life: 0.34, lineWidth: 9});
       spawnParticles(world, tg.x, tg.y, 18, ['#38BDF8', '#FDE047', '#FFFFFF'], 'spark', 150, 350, 4, 9, 0.42, {additive: true});
       if (distToTarget <= tg.radius + target.radius * 0.8) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0, rootDur, knockupDur);
         spawnFloatingText(world, target.x, target.y - 24, 'CHOÁNG!', '#7DD3FC', 1.05);
       }
       triggerScreenFlash(world, '#BAE6FD', 0.22, 0.1);
@@ -189,7 +288,7 @@ export function resolveTelegraphPayload(
       spawnShockwave(world, {x: tg.x, y: tg.y, startRadius: 12, maxRadius: tg.radius, color: '#38BDF8', life: 0.3, lineWidth: 6});
       spawnParticles(world, tg.x, tg.y, 26, ['#38BDF8', '#FDE047', '#FFFFFF'], 'spark', 170, 410, 4.5, 10, 0.48, {additive: true});
       if (distToTarget <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#E0F2FE', 0.28, 0.14);
       triggerShake(world, 11, 0.24);
@@ -197,7 +296,6 @@ export function resolveTelegraphPayload(
       break;
     }
     case 'GALE_TEMPEST_GOD': {
-      // Pull target toward eye then burst outward
       const pdx = tg.x - target.x;
       const pdy = tg.y - target.y;
       const pdist = Math.hypot(pdx, pdy) || 1;
@@ -210,7 +308,7 @@ export function resolveTelegraphPayload(
       spawnSlash(world, {x: tg.x, y: tg.y, angle: actor.angle, radius: tg.radius * 0.85, color: '#10B981', coreColor: '#ECFDF5', life: 0.36, arcSpan: Math.PI * 1.9, thickness: 14});
       spawnParticles(world, tg.x, tg.y, 22, ['#10B981', '#A7F3D0', '#FFFFFF'], 'leaf', 160, 380, 6, 11, 0.56);
       if (Math.hypot(target.x - tg.x, target.y - tg.y) <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerShake(world, 9.5, 0.22);
       ctx.playSkillSfx('gale_tornado');
@@ -237,6 +335,8 @@ export function resolveTelegraphPayload(
         pierce: true,
         stunDuration: tg.stunDuration,
         slowDuration: 0.9,
+        rootDuration: rootDur,
+        knockupDuration: knockupDur,
         explodeRadius: 48,
       });
       spawnShockwave(world, {x: tg.x + Math.cos(tg.angle) * 24, y: tg.y + Math.sin(tg.angle) * 24, startRadius: 8, maxRadius: 56, color: '#EC4899', life: 0.2, lineWidth: 6});
@@ -248,7 +348,7 @@ export function resolveTelegraphPayload(
       spawnShockwave(world, {x: tg.x, y: tg.y, startRadius: 16, maxRadius: tg.radius + 26, color: '#EC4899', life: 0.42, lineWidth: 11});
       spawnParticles(world, tg.x, tg.y, 24, ['#6D28D9', '#EC4899', '#DDD6FE', '#FFFFFF'], 'shard', 140, 380, 5, 11, 0.5, {additive: true});
       if (distToTarget <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 1.2);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 1.2, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#A855F7', 0.24, 0.14);
       triggerShake(world, 10.5, 0.24);
@@ -260,7 +360,7 @@ export function resolveTelegraphPayload(
       spawnShockwave(world, {x: tg.x, y: tg.y, startRadius: 14, maxRadius: tg.radius * 0.72, color: '#94A3B8', life: 0.28, lineWidth: 7, dashed: true});
       spawnParticles(world, tg.x, tg.y, 20, ['#94A3B8', '#F59E0B', '#FDE68A'], 'shard', 140, 320, 5, 10, 0.46);
       if (distToTarget <= tg.radius + target.radius * 0.85) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerShake(world, 10, 0.24);
       ctx.playSkillSfx('iron_slam');
@@ -280,7 +380,7 @@ export function resolveTelegraphPayload(
       }
       spawnParticles(world, tg.x, tg.y, 26, ['#FACC15', '#60A5FA', '#E2E8F0', '#FFFFFF'], 'shard', 150, 380, 5, 11, 0.5, {additive: true});
       if (distToTarget <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#FDE68A', 0.24, 0.14);
       triggerShake(world, 11.5, 0.26);
@@ -298,7 +398,7 @@ export function resolveTelegraphPayload(
       }
       const lineDist = pointToSegmentDist(target.x, target.y, tg.x, tg.y, endX, endY);
       if (lineDist <= tg.width * 0.55 + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, false, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#FEF9C3', 0.22, 0.1);
       triggerShake(world, 8, 0.18);
@@ -311,12 +411,20 @@ export function resolveTelegraphPayload(
       spawnParticles(world, tg.x, tg.y, 26, ['#FDE047', '#F59E0B', '#FB7185', '#FFFFFF'], 'star', 140, 390, 5, 11, 0.52, {additive: true});
       ctx.applyHeal(actor, Math.round(actor.maxHp * 0.08));
       if (distToTarget <= tg.radius + target.radius) {
-        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0);
+        ctx.applyDamage(actor, target, tg.damage, tg.knockback, tg.skillId, true, true, tg.stunDuration, 0, rootDur, knockupDur);
       }
       triggerScreenFlash(world, '#FEF08A', 0.28, 0.15);
       triggerShake(world, 11, 0.24);
       ctx.playSkillSfx('solar_beam');
       break;
+    }
+  }
+
+  // Also damage Neutral Arena Boss if caught inside telegraph explosion/strike
+  if (world.boss.active && tg.shape !== 'line') {
+    const bDist = Math.hypot(world.boss.x - tg.x, world.boss.y - tg.y);
+    if (bDist <= tg.radius + world.boss.radius) {
+      damageBoss(world, actor, tg.damage, true);
     }
   }
 }

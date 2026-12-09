@@ -1,9 +1,11 @@
 import {useEffect, useRef} from 'react';
+import {getRoosterWithSkin} from '../data/skins';
 import {drawTopDownRooster} from '../game/renderer';
 import {RoosterDefinition} from '../types/game';
 
 interface RoosterPreviewProps {
   rooster: RoosterDefinition;
+  skinId?: string;
   size?: number;
   animate?: boolean;
   locked?: boolean;
@@ -12,12 +14,14 @@ interface RoosterPreviewProps {
 
 export function RoosterPreview({
   rooster,
+  skinId,
   size = 92,
   animate = true,
   locked = false,
   className = '',
 }: RoosterPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const skinnedRooster = getRoosterWithSkin(rooster, skinId);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -46,7 +50,7 @@ export function RoosterPreview({
       const walkCycle = animate ? t * 4.5 : 0;
 
       const isAtk = animate && Math.sin(t * 2.4) > 0.85;
-      drawTopDownRooster(ctx, rooster, {
+      drawTopDownRooster(ctx, skinnedRooster, {
         x: size / 2,
         y: size / 2 + 2,
         angle,
@@ -72,7 +76,7 @@ export function RoosterPreview({
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [rooster, size, animate, locked]);
+  }, [skinnedRooster, size, animate, locked]);
 
   return (
     <canvas

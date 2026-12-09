@@ -3,6 +3,7 @@ import {GameMode} from '../types/game';
 
 export interface DrainedActions {
   attack: boolean;
+  normalAttackHeld: boolean;
   dodge: boolean;
 }
 
@@ -60,14 +61,13 @@ export interface KeyboardInputCallbacks {
   onEnter: () => void;
   onRestartKey: () => void;
   onFocusLost: () => void;
+  onToggleShop?: () => void;
 }
 
 /**
  * Dual-player, zero-React-re-render Keyboard Input Manager using physical `event.code`.
- * - Separates P1 (WASD + J K L U I O + Space) and P2 (Arrows + Numpad1..6 + Numpad0/RShift).
- * - Blocks OS key-repeat & held-key re-triggers via `activeActionCodes`.
- * - Prevents browser scrolling on Space / Arrow / Numpad keys.
- * - Clears all held movement and queued actions safely on blur/tab switch.
+ * - Separates P1 (WASD + Mouse Attack + J K L U I O + Space) and P2 (Arrows + Numpad0 Attack + Numpad1..6 + RShift/RCtrl).
+ * - Blocks OS key-repeat & held-key re-triggers for discrete skills/dodge while supporting continuous hold for Normal Attack.
  */
 export class KeyboardInputManager {
   private mode: GameMode = 'AI';
@@ -77,12 +77,15 @@ export class KeyboardInputManager {
   private activeActionCodes = new Set<string>();
 
   private p1AttackQueued = false;
+  private p1MouseAttackHeld = false;
+  private p1MobileAttackHeld = false;
   private p1DodgeQueued = false;
   private p1SkillQueue: number[] = [];
   private p1PointerMoveX = 0;
   private p1PointerMoveY = 0;
 
   private p2AttackQueued = false;
+  private p2NormalAttackHeld = false;
   private p2DodgeQueued = false;
   private p2SkillQueue: number[] = [];
 
@@ -129,6 +132,12 @@ export class KeyboardInputManager {
       return;
     }
 
+    if (code === 'KeyB' && this.callbacks.onToggleShop) {
+      e.preventDefault();
+      this.callbacks.onToggleShop();
+      return;
+    }
+
     if (code === 'Enter' || code === 'NumpadEnter') {
       this.callbacks.onEnter();
       return;
@@ -168,7 +177,12 @@ export class KeyboardInputManager {
         this.enqueueSkillFor(2, P2_SKILL_CODE_TO_SLOT[code]);
         return;
       }
-      if (code === 'Numpad0' || code === 'ShiftRight' || code === 'ControlRight') {
+      if (code === 'Numpad0') {
+        this.p2NormalAttackHeld = true;
+        this.p2AttackQueued = true;
+        return;
+      }
+      if (code === 'ShiftRight' || code === 'ControlRight') {
         this.p2DodgeQueued = true;
         return;
       }
@@ -178,6 +192,9 @@ export class KeyboardInputManager {
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
     const code = e.code;
     this.activeActionCodes.delete(code);
+    if (code === 'Numpad0') {
+      this.p2NormalAttackHeld = false;
+    }
     const d1 = this.p1HeldCodes.delete(code);
     const d2 = this.p2HeldCodes.delete(code);
     if (d1 || d2) {
@@ -245,7 +262,24 @@ export class KeyboardInputManager {
   }
 
   public queueAttack(): void {
-    this.queuePlayerSkill(1, 0);
+    this.eventCount += 1;
+    this.p1AttackQueued = true;
+  }
+
+  public setMouseAttackHeld(held: boolean): void {
+    if (held && !this.p1MouseAttackHeld) {
+      this.eventCount += 1;
+      this.p1AttackQueued = true;
+    }
+    this.p1MouseAttackHeld = held;
+  }
+
+  public setMobileAttackHeld(held: boolean): void {
+    if (held && !this.p1MobileAttackHeld) {
+      this.eventCount += 1;
+      this.p1AttackQueued = true;
+    }
+    this.p1MobileAttackHeld = held;
   }
 
   public queueDodge(): void {
@@ -274,9 +308,12 @@ export class KeyboardInputManager {
     this.p1PointerMoveX = 0;
     this.p1PointerMoveY = 0;
     this.p1AttackQueued = false;
+    this.p1MouseAttackHeld = false;
+    this.p1MobileAttackHeld = false;
     this.p1DodgeQueued = false;
     this.p1SkillQueue.length = 0;
     this.p2AttackQueued = false;
+    this.p2NormalAttackHeld = false;
     this.p2DodgeQueued = false;
     this.p2SkillQueue.length = 0;
   }
@@ -338,6 +375,7 @@ export class KeyboardInputManager {
   public drainPlayer1Actions(outSkills: number[]): DrainedActions {
     const attack = this.p1AttackQueued;
     const dodge = this.p1DodgeQueued;
+    const normalAttackHeld = this.p1MouseAttackHeld || this.p1MobileAttackHeld;
     this.p1AttackQueued = false;
     this.p1DodgeQueued = false;
 
@@ -349,12 +387,13 @@ export class KeyboardInputManager {
       this.p1SkillQueue.length = 0;
     }
 
-    return {attack, dodge};
+    return {attack, normalAttackHeld, dodge};
   }
 
   public drainPlayer2Actions(outSkills: number[]): DrainedActions {
     const attack = this.p2AttackQueued;
     const dodge = this.p2DodgeQueued;
+    const normalAttackHeld = this.p2NormalAttackHeld;
     this.p2AttackQueued = false;
     this.p2DodgeQueued = false;
 
@@ -366,7 +405,7 @@ export class KeyboardInputManager {
       this.p2SkillQueue.length = 0;
     }
 
-    return {attack, dodge};
+    return {attack, normalAttackHeld, dodge};
   }
 
   public drainActions(outSkills: number[]): DrainedActions {

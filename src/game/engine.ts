@@ -14,10 +14,12 @@ import {
 } from '../types/game';
 import {AIController} from './aiController';
 import {
+  applyBossDamageToFighter,
   applyFighterCommand,
   canActivateSkill,
   integrateMovement,
   resolveFighterCollision,
+  spawnHazardZonePooled,
   stepClones,
   stepHazardZones,
   stepProjectiles,
@@ -26,6 +28,13 @@ import {
   updateFighterAnimState,
   updateFighterTimers,
 } from './combatSystem';
+import {recalculateFighterStats, stepAiEquipmentShopping} from './equipmentSystem';
+import {getMatchExpForNextLevel, stepAiSkillUpgrades} from './levelSystem';
+import {
+  createInitialBoss,
+  createMapObstacles,
+  stepMapInteractiveFeatures,
+} from './mapObjectsSystem';
 import {PlayerController} from './playerController';
 import {getRoosterSkills} from './skills/registry';
 import {createInitialCamera, spawnParticles, stepVfxWorld} from './vfxEngine';
@@ -64,10 +73,6 @@ function createSkillSlots(
       (def.legacyLink ? legacySkillLevels?.[def.legacyLink] : undefined) ??
       1;
     const lv = Math.max(1, Math.min(5, savedLv));
-    const cooldownMax =
-      def.slotIndex === 0
-        ? def.cooldown
-        : Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.22);
     return {
       id: def.id,
       key: def.key,
@@ -75,7 +80,7 @@ function createSkillSlots(
       iconId: def.iconId,
       accentColor: def.accentColor,
       cooldown: 0,
-      cooldownMax,
+      cooldownMax: def.cooldown,
       energyCost: def.energyCost,
       chargesRemaining: def.maxCharges ?? null,
       maxCharges: def.maxCharges ?? null,
@@ -99,8 +104,10 @@ function createFighter(
   const maxHp = Math.round(effective.maxHp * statScale);
   const maxEnergy = effective.maxEnergy;
   const slots = createSkillSlots(rooster, characterSkillLevels, legacySkillLevels);
+  const baseAttack = Math.round(effective.attackDamage * (0.85 + statScale * 0.15));
+  const baseArmor = Math.round(effective.armor * (0.85 + statScale * 0.15));
 
-  return {
+  const fighter: Fighter = {
     id,
     rooster,
     x: startX,
@@ -117,20 +124,72 @@ function createFighter(
     maxHp,
     energy: Math.round(maxEnergy * 0.55),
     maxEnergy,
-    computedStats: {
-      attackDamage: Math.round(effective.attackDamage * (0.85 + statScale * 0.15)),
+    baseCombatStats: {
+      attackDamage: baseAttack,
+      maxHp,
+      armor: baseArmor,
       moveSpeed: effective.moveSpeed,
       damageReduction: effective.damageReduction,
       energyRegen: effective.energyRegen,
+      maxEnergy,
       critChance: effective.critChance,
     },
+    computedStats: {
+      attackDamage: baseAttack,
+      maxHp,
+      armor: baseArmor,
+      moveSpeed: effective.moveSpeed,
+      damageReduction: effective.damageReduction,
+      energyRegen: effective.energyRegen,
+      maxEnergy,
+      critChance: effective.critChance,
+      attackSpeedBonus: 0,
+      armorPenetration: 0,
+      lifesteal: 0,
+      cooldownReduction: 0,
+      skillDamageBonus: 0,
+      flatSkillDamage: 0,
+      magicResist: 0,
+      reflectRatio: 0,
+    },
+
+    matchLevel: 1,
+    matchExp: 0,
+    matchExpToNext: getMatchExpForNextLevel(1),
+    skillPoints: 1,
+
+    gold: 400,
+    goldEarnedTotal: 400,
+    goldRemainder: 0,
+    passiveGoldTimer: 0.5,
+    dodgeGoldCooldown: 0,
+    achievedMilestones: [],
+    inventory: [],
+
+    immortalShieldCooldown: 0,
+    phoenixReviveCooldown: 0,
+    lightningProcCooldown: 0,
+    soulHarvestCooldown: 0,
+    reflectCooldown: 0,
+    invulnerableTimer: 0,
+    lastPurchasedItemName: '',
+    lastPurchasedBannerTimer: 0,
+
+    passiveStacks: 0,
+    passiveCharge: 0,
+    passiveTimer: rooster.id === 'iron' ? 7.0 : rooster.id === 'solar' ? 4.5 : 0,
+    passiveActiveTimer: 0,
+
     recentDamageTaken: 0,
     comboDecayTimer: 0,
     attackCooldown: 0,
-    attackCooldownMax: slots[0]?.cooldownMax ?? 0.42,
+    attackCooldownMax: 0.33,
     attackWindup: 0,
     attackActive: 0,
     attackHasHit: false,
+    normalAttackStep: 0,
+    normalComboResetTimer: 0,
+    normalAttackCycleDuration: 0.33,
     comboCount: 0,
     comboResetTimer: 0,
     lastComboAction: null,
@@ -138,12 +197,15 @@ function createFighter(
     dustTimer: 0,
 
     dodgeCooldown: 0,
-    dodgeCooldownMax: 1.25,
+    dodgeCooldownMax: 0,
     dodgeTimer: 0,
+    dodgeInvulnTimer: 0,
+    dodgeCounterTimer: 0,
     dodgeDirX: 0,
     dodgeDirY: 0,
 
     skills: slots,
+    skillBaseCooldowns: slots.map((s) => s.cooldownMax),
     skillAnimTimer: 0,
     activeSkillSlot: null,
     activeSkillName: '',
@@ -186,7 +248,17 @@ function createFighter(
     shieldHitAngle: 0,
     speedBoostTimer: 0,
     slowTimer: 0,
+    rootTimer: 0,
+    knockupTimer: 0,
+    knockupZ: 0,
+    knockupVz: 0,
+    knockbackTimer: 0,
+    ccDiminishTimer: 0,
+    ccChainCount: 0,
+    ccImmuneTimer: 0,
     stealthTimer: 0,
+    inBush: false,
+    bossBuffTimer: 0,
     hitFlashTimer: 0,
     hitFlashColor: '#FFFFFF',
     recoilX: 0,
@@ -198,12 +270,16 @@ function createFighter(
 
     aiState: 'PATROL',
     aiDecisionTimer: 0.25,
+    aiShopTimer: 1.8,
     aiStrafeDir: Math.random() < 0.5 ? 1 : -1,
     aiPatrolAngle: Math.random() * Math.PI * 2,
     aiThreatSeenTimer: 0,
     aiComboQueue: [],
     aiPreferredRange: 90,
   };
+
+  recalculateFighterStats(fighter);
+  return fighter;
 }
 
 export function createArenaWorld(
@@ -287,6 +363,12 @@ export function createArenaWorld(
     arenaCenterY: ARENA_CENTER_Y,
     arenaRadius: ARENA_RADIUS,
     nextEntityId: 1,
+    boss: createInitialBoss(),
+    bossRespawnTimer: 26,
+    runes: [],
+    runeSpawnTimer: 10,
+    mapHazardTimer: 8,
+    obstacles: createMapObstacles(mapId),
     projectiles: [],
     projectilePool: [],
     hazardZones: [],
@@ -318,11 +400,17 @@ export function createArenaWorld(
       dodgesDone: 0,
       skillsUsed: 0,
       maxCombo: 0,
+      perfectDodges: 0,
+      bossSlain: 0,
+      runesCollected: 0,
       p2DamageDealt: 0,
       p2HitsLanded: 0,
       p2DodgesDone: 0,
       p2SkillsUsed: 0,
       p2MaxCombo: 0,
+      p2PerfectDodges: 0,
+      p2BossSlain: 0,
+      p2RunesCollected: 0,
       durationSec: 0,
     },
     quality,
@@ -338,6 +426,7 @@ const p1CmdScratch: FighterCommand = {
   moveX: 0,
   moveY: 0,
   attackQueued: false,
+  normalAttackHeld: false,
   dodgeQueued: false,
   skillSlotsQueued: [],
 };
@@ -346,6 +435,7 @@ const p2CmdScratch: FighterCommand = {
   moveX: 0,
   moveY: 0,
   attackQueued: false,
+  normalAttackHeld: false,
   dodgeQueued: false,
   skillSlotsQueued: [],
 };
@@ -420,17 +510,21 @@ export function stepArenaWorld(
   PlayerController.fromInputState(input, p1CmdScratch);
   applyFighterCommand(world, player, enemy, p1CmdScratch);
 
-  // Player 2 (Local 2P) OR AIController (Player vs AI) -> Shared CombatSystem
-  if (world.mode === 'LOCAL_2P') {
+  // Player 2 (Local 2P / Online) OR AIController (Player vs AI) -> Shared CombatSystem
+  if (world.mode === 'LOCAL_2P' || world.mode === 'ONLINE') {
     PlayerController.fromInputState(p2Input, p2CmdScratch);
   } else {
     aiControllers[world.aiDifficulty].decide(world, dt, p2CmdScratch);
+    stepAiEquipmentShopping(world, world.aiDifficulty);
+    stepAiSkillUpgrades(world, world.aiDifficulty);
   }
   applyFighterCommand(world, enemy, player, p2CmdScratch);
 
   integrateMovement(world, player, p1CmdScratch.moveX, p1CmdScratch.moveY, dt);
   integrateMovement(world, enemy, p2CmdScratch.moveX, p2CmdScratch.moveY, dt);
   resolveFighterCollision(player, enemy);
+
+  stepMapInteractiveFeatures(world, dt, spawnHazardZonePooled, applyBossDamageToFighter);
 
   updateAttackFrames(world, player, enemy, dt);
   updateAttackFrames(world, enemy, player, dt);

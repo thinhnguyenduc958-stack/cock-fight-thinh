@@ -1,9 +1,10 @@
 import {useState} from 'react';
-import {ArrowLeft, Lock, Sparkles} from 'lucide-react';
+import {ArrowLeft, Info, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTERS} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
 import {PlayerProgress, RoosterId} from '../types/game';
+import {HeroInfoModal} from './HeroInfoModal';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon} from './SkillIcon';
 import {StatBars} from './StatBars';
@@ -22,6 +23,7 @@ export function CollectionScreen({
   onBack,
 }: CollectionScreenProps) {
   const [inspectId, setInspectId] = useState<RoosterId>(progress.selectedRoosterId);
+  const [showInfo, setShowInfo] = useState(false);
   const inspected = ROOSTERS.find((r) => r.id === inspectId) || ROOSTERS[0];
   const isUnlocked = progress.unlockedRoosters.includes(inspected.id);
 
@@ -34,7 +36,7 @@ export function CollectionScreen({
             soundEngine.playClick();
             onBack();
           }}
-          className="w-11 h-11 rounded-xl bg-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5"
+          className="w-11 h-11 rounded-xl bg-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 cursor-pointer"
           aria-label="Quay lại"
         >
           <ArrowLeft className="w-5 h-5" />
@@ -52,6 +54,7 @@ export function CollectionScreen({
             <div className="w-28 h-28 rounded-3xl bg-amber-100 border-2 border-amber-300 flex items-center justify-center mb-2 relative">
               <RoosterPreview
                 rooster={inspected}
+                skinId={progress.equippedSkins?.[inspected.id]}
                 size={104}
                 animate={true}
                 locked={!isUnlocked}
@@ -64,12 +67,23 @@ export function CollectionScreen({
             </div>
 
             <div className="text-xs font-bold text-orange-700">
-              {inspected.element} · {inspected.title}
+              {inspected.roleLabel} · {inspected.element} · {inspected.title}
             </div>
             <h2 className="font-display text-2xl font-extrabold">{inspected.name}</h2>
             <p className="text-xs text-stone-600 mt-1 max-w-xs leading-relaxed">
               {inspected.lore}
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setShowInfo(true);
+              }}
+              className="mt-2 px-3 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Info className="w-3.5 h-3.5" />
+              <span>Chi tiết Chiến Kê & Nội tại</span>
+            </button>
           </div>
 
           <div className="rounded-2xl bg-amber-100/80 border border-amber-300 p-3 mb-3 text-xs space-y-2">
@@ -115,7 +129,7 @@ export function CollectionScreen({
                   soundEngine.playClick();
                   onSelectRooster(inspected.id);
                 }}
-                className={`w-full py-2.5 rounded-xl font-extrabold text-xs border-2 border-stone-900 ${
+                className={`w-full py-2.5 rounded-xl font-extrabold text-xs border-2 border-stone-900 cursor-pointer ${
                   progress.selectedRoosterId === inspected.id
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-emerald-500 text-white shadow-[0_2px_0_#1c1917]'
@@ -132,7 +146,7 @@ export function CollectionScreen({
                   soundEngine.playClick();
                   onGoToShop();
                 }}
-                className="w-full py-2.5 rounded-xl bg-amber-400 text-stone-900 font-extrabold text-xs border-2 border-stone-900 shadow-[0_2px_0_#1c1917]"
+                className="w-full py-2.5 rounded-xl bg-amber-400 text-stone-900 font-extrabold text-xs border-2 border-stone-900 shadow-[0_2px_0_#1c1917] cursor-pointer"
               >
                 Tới Cửa Hàng Để Mở Khóa ({inspected.unlockCost} xu)
               </button>
@@ -153,13 +167,19 @@ export function CollectionScreen({
                   soundEngine.playClick();
                   setInspectId(r.id);
                 }}
-                className={`p-2 rounded-2xl border-2 flex flex-col items-center transition-all ${
+                className={`p-2 rounded-2xl border-2 flex flex-col items-center transition-all cursor-pointer ${
                   active
                     ? 'bg-orange-100 border-stone-900 shadow-[0_2px_0_#1c1917]'
                     : 'bg-white border-amber-300'
                 }`}
               >
-                <RoosterPreview rooster={r} size={56} animate={false} locked={!owned} />
+                <RoosterPreview
+                  rooster={r}
+                  skinId={progress.equippedSkins?.[r.id]}
+                  size={56}
+                  animate={false}
+                  locked={!owned}
+                />
                 <span className="text-[11px] font-extrabold mt-1 truncate w-full">
                   {r.name}
                 </span>
@@ -171,6 +191,13 @@ export function CollectionScreen({
           })}
         </section>
       </div>
+
+      <HeroInfoModal
+        open={showInfo}
+        rooster={inspected}
+        skinId={progress.equippedSkins?.[inspected.id]}
+        onClose={() => setShowInfo(false)}
+      />
     </div>
   );
 }

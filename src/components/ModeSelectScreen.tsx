@@ -1,4 +1,4 @@
-import {ArrowLeft, Bot, MapPin, Play, Shield, Swords, Users} from 'lucide-react';
+import {ArrowLeft, Bot, Globe, MapPin, Play, Shield, Swords, Users} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {AI_DIFFICULTIES, ARENA_MAPS, ROOSTER_MAP} from '../data/roosters';
 import {ResolvedLayout} from '../hooks/useDeviceLayout';
@@ -13,6 +13,7 @@ interface ModeSelectScreenProps {
   onSelectMap: (mapId: ArenaMapId) => void;
   onStartAI: () => void;
   onGoToLocal2PSetup: () => void;
+  onGoToOnlineLobby?: () => void;
   onChangeRooster: () => void;
   onBack: () => void;
 }
@@ -25,6 +26,7 @@ export function ModeSelectScreen({
   onSelectMap,
   onStartAI,
   onGoToLocal2PSetup,
+  onGoToOnlineLobby,
   onChangeRooster,
   onBack,
 }: ModeSelectScreenProps) {
@@ -113,8 +115,8 @@ export function ModeSelectScreen({
             </div>
           </section>
 
-          {/* Two Mode Cards */}
-          <div className={`grid gap-4 items-stretch ${isDesktop ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {/* Three Mode Cards */}
+          <div className={`grid gap-4 items-stretch ${isDesktop ? 'grid-cols-3' : 'grid-cols-1'}`}>
             {/* MODE 1: PLAYER VS AI */}
             <section className="rounded-3xl bg-gradient-to-b from-[#FFFBEB] to-[#FDE68A] border-3 border-stone-900 shadow-[0_6px_0_#000] p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3">
@@ -262,7 +264,7 @@ export function ModeSelectScreen({
                         Di chuyển: <strong>Phím Mũi Tên (↑ ↓ ← →)</strong>
                       </div>
                       <div className="text-xs text-stone-600">
-                        6 Kỹ năng: <strong>Numpad 1 · 2 · 3 · 4 · 5 · 6</strong> · Né: <strong>Num 0</strong>
+                        Đánh: <strong>Num 0</strong> · 6 Kỹ năng: <strong>Numpad 1–6</strong> · Né: <strong>RShift / RCtrl</strong>
                       </div>
                     </div>
                     <Swords className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -281,10 +283,57 @@ export function ModeSelectScreen({
                   soundEngine.playClick();
                   onGoToLocal2PSetup();
                 }}
-                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-b from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-display text-xl font-extrabold border-2 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center gap-2 whitespace-nowrap active:translate-y-0.5"
+                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-b from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-display text-lg font-extrabold border-2 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center gap-2 whitespace-nowrap active:translate-y-0.5"
               >
                 <Users className="w-5 h-5" />
                 <span>Chọn Gà & Đấu 2 Người</span>
+                <Play className="w-5 h-5 fill-current" />
+              </button>
+            </section>
+
+            {/* MODE 3: ONLINE MULTIPLAYER PVP */}
+            <section className="rounded-3xl bg-gradient-to-b from-[#ECFEFF] to-[#A5F3FC] border-3 border-stone-900 shadow-[0_6px_0_#000] p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-11 h-11 rounded-2xl bg-cyan-600 text-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center shrink-0">
+                      <Globe className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-2xl font-extrabold text-stone-900 leading-none">
+                        Đấu Online PvP
+                      </h2>
+                      <p className="text-xs font-semibold text-cyan-900 mt-1">
+                        Multiplayer 1v1 · WebSocket 60Hz
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white/90 border-2 border-cyan-300 p-3.5 space-y-2 text-xs text-stone-700">
+                  <div className="font-display text-sm font-extrabold text-cyan-800">
+                    Đấu Thời Gian Thực Qua Mạng
+                  </div>
+                  <p>
+                    Ghép trận nhanh hoặc tạo phòng bằng mã 6 ký tự để thách đấu trực tiếp người chơi khác trên PC & Mobile.
+                  </p>
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    • Chỉ số cân bằng · Shop & Boss đồng bộ trực tiếp trên server
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playClick();
+                  onGoToOnlineLobby?.();
+                }}
+                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-b from-cyan-500 to-teal-600 hover:from-cyan-400 hover:to-teal-500 text-white font-display text-lg font-extrabold border-2 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center gap-2 whitespace-nowrap active:translate-y-0.5 cursor-pointer"
+              >
+                <Globe className="w-5 h-5" />
+                <span>Vào Sảnh Online</span>
                 <Play className="w-5 h-5 fill-current" />
               </button>
             </section>

@@ -1,6 +1,9 @@
 import {
   AIDifficulty,
+  ArenaBoss,
   ArenaMapId,
+  ArenaObstacle,
+  ArenaRune,
   ArenaTier,
   CameraState,
   Fighter,
@@ -32,6 +35,7 @@ export interface FighterCommand {
   moveX: number;
   moveY: number;
   attackQueued: boolean;
+  normalAttackHeld: boolean;
   dodgeQueued: boolean;
   skillSlotsQueued: number[];
 }
@@ -40,6 +44,7 @@ export interface InputState {
   moveX: number;
   moveY: number;
   attackQueued: boolean;
+  normalAttackHeld?: boolean;
   dodgeQueued: boolean;
   skillSlotQueued: number | null; // 0..5 (J, K, L, U, I, O)
   skillSlotsQueued?: number[];
@@ -56,6 +61,12 @@ export interface ArenaWorld extends VfxWorld {
   arenaCenterY: number;
   arenaRadius: number;
   nextEntityId: number;
+  boss: ArenaBoss;
+  bossRespawnTimer: number;
+  runes: ArenaRune[];
+  runeSpawnTimer: number;
+  mapHazardTimer: number;
+  obstacles: ArenaObstacle[];
   projectiles: Projectile[];
   projectilePool: Projectile[];
   hazardZones: HazardZone[];

@@ -15,6 +15,7 @@ export class PlayerController {
       out.moveX = 0;
       out.moveY = 0;
       out.attackQueued = false;
+      out.normalAttackHeld = false;
       out.dodgeQueued = false;
       out.skillSlotsQueued.length = 0;
       return;
@@ -26,6 +27,7 @@ export class PlayerController {
       out.moveX = this.moveVec.moveX;
       out.moveY = this.moveVec.moveY;
       out.attackQueued = actions.attack;
+      out.normalAttackHeld = actions.normalAttackHeld;
       out.dodgeQueued = actions.dodge;
     } else {
       manager.getPlayer2MovementVector(this.moveVec);
@@ -33,6 +35,7 @@ export class PlayerController {
       out.moveX = this.moveVec.moveX;
       out.moveY = this.moveVec.moveY;
       out.attackQueued = actions.attack;
+      out.normalAttackHeld = actions.normalAttackHeld;
       out.dodgeQueued = actions.dodge;
     }
 
@@ -47,6 +50,7 @@ export class PlayerController {
       out.moveX = 0;
       out.moveY = 0;
       out.attackQueued = false;
+      out.normalAttackHeld = false;
       out.dodgeQueued = false;
       out.skillSlotsQueued.length = 0;
       return;
@@ -54,6 +58,7 @@ export class PlayerController {
     out.moveX = input.moveX;
     out.moveY = input.moveY;
     out.attackQueued = input.attackQueued;
+    out.normalAttackHeld = Boolean(input.normalAttackHeld);
     out.dodgeQueued = input.dodgeQueued;
     out.skillSlotsQueued.length = 0;
     if (input.skillSlotsQueued && input.skillSlotsQueued.length > 0) {

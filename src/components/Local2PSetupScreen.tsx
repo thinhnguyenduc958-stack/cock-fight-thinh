@@ -85,8 +85,8 @@ export function Local2PSetupScreen({
             </div>
             <div className="text-[11px] font-bold text-stone-600 mt-0.5">
               {isP1
-                ? 'WASD di chuyển · J K L U I O kỹ năng · Space né'
-                : '↑ ↓ ← → di chuyển · Numpad 1–6 kỹ năng · Num 0 né'}
+                ? 'WASD di chuyển · Chuột Trái đánh · J K L U I O kỹ năng · Space né'
+                : '↑ ↓ ← → di chuyển · Num 0 đánh · Numpad 1–6 kỹ năng · RShift né'}
             </div>
           </div>
           <span

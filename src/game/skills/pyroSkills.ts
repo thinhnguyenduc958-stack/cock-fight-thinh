@@ -2,11 +2,11 @@ import {
   spawnFloatingText,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const PYRO_SKILLS: CharacterSkillModule = {
@@ -17,15 +17,15 @@ export const PYRO_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Hỏa Trảo',
-      shortDesc: 'Vung trảo lửa cận chiến, tích nội năng',
-      description: 'Tung cú mổ trảo rực lửa cự ly gần, đốt cháy nhẹ và hồi +11 nội năng khi trúng.',
+      shortDesc: 'Lao trảo rực lửa & +14 nội năng',
+      description: 'Lao vung song trảo bùng lửa tầm ngắn, gây sát thương cao và hồi +14 nội năng khi trúng.',
       archetype: 'melee',
       iconId: 'claw_fire',
       energyCost: 0,
-      energyGainOnHit: 11,
-      cooldown: 0.44,
-      telegraphDuration: 0.07,
-      damageMultiplier: 1.02,
+      energyGainOnHit: 14,
+      cooldown: 3.0,
+      telegraphDuration: 0.06,
+      damageMultiplier: 1.36,
       accentColor: '#F97316',
       secondaryColor: '#FDE047',
     },
@@ -129,27 +129,16 @@ export const PYRO_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Hỏa Trảo (melee claw)
-        if (dist < 175) actor.angle = aimAngle;
-        actor.attackWindup = 0.06;
-        actor.attackActive = 0.14;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 130;
-        actor.vy += Math.sin(actor.angle) * 130;
-        const swingBias = actor.comboCount % 2 === 1 ? -0.15 : 0.15;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 26,
-          y: actor.y + Math.sin(actor.angle) * 26,
-          angle: actor.angle + swingBias,
-          radius: 62,
-          color: '#F97316',
+        // J: Hỏa Trảo (Skill 1 burst claw lunge)
+        triggerSkill1LungeStrike(ctx, {
+          reach: 112,
+          lungeImpulse: 215,
+          knockback: 260,
+          slashColor: '#F97316',
           coreColor: '#FEF08A',
-          life: 0.17,
-          arcSpan: Math.PI * 0.85,
-          thickness: 11,
+          particleKind: 'ember',
+          sfx: 'attack_fire',
         });
-        spawnParticles(world, actor.x + Math.cos(actor.angle) * 28, actor.y + Math.sin(actor.angle) * 28, 5, ['#F97316', '#FDE047'], 'ember', 55, 140, 3.5, 6.5, 0.25, {additive: true});
-        ctx.playSkillSfx('attack_fire');
         break;
       }
       case 1: {
@@ -286,7 +275,8 @@ export const PYRO_SKILLS: CharacterSkillModule = {
           payloadKind: 'PYRO_PHOENIX_NOVA',
           damage: baseDmg,
           knockback: 420,
-          stunDuration: 0.65,
+          stunDuration: 0.35,
+          knockupDuration: 0.45,
           followOwner: false,
           trackTarget: false,
           extraCount: 1,

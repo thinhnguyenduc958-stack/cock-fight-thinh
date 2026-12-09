@@ -105,6 +105,24 @@ export const DAILY_MISSIONS: MissionDef[] = [
     rewardXp: 65,
     metric: 'dodgesDone',
   },
+  {
+    id: 'daily_boss_1',
+    title: 'Thợ săn Boss Hộ Vệ',
+    description: 'Hạ gục 1 Boss Hộ Vệ giữa đấu trường',
+    target: 1,
+    rewardCoins: 150,
+    rewardXp: 95,
+    metric: 'bossSlain',
+  },
+  {
+    id: 'daily_rune_3',
+    title: 'Thu thập Ngọc Thần',
+    description: 'Nhặt 3 Ngọc Đấu Trường trong trận đấu',
+    target: 3,
+    rewardCoins: 115,
+    rewardXp: 75,
+    metric: 'runesCollected',
+  },
 ];
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -180,6 +198,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
       return maxVal;
     },
   },
+  {
+    id: 'ach_boss_5',
+    title: 'Chúa Tể Hộ Vệ',
+    description: 'Hạ gục tổng cộng 5 Boss Hộ Vệ trong đấu trường',
+    target: 5,
+    rewardCoins: 400,
+    checkValue: (p) => p.career.bossSlainTotal ?? 0,
+  },
+  {
+    id: 'ach_online_3',
+    title: 'Chiến Thần Đấu Trường Online',
+    description: 'Giành 3 chiến thắng trong chế độ Online PvP 1v1',
+    target: 3,
+    rewardCoins: 500,
+    checkValue: (p) => p.career.onlineWins ?? 0,
+  },
 ];
 
 function createEmptyUpgrades(): Record<RoosterId, RoosterUpgrades> {
@@ -247,6 +281,22 @@ export function createDefaultCharacterSkillLevels(
   return map;
 }
 
+export function createDefaultUnlockedSkins(): Record<RoosterId, string[]> {
+  const map = {} as Record<RoosterId, string[]>;
+  for (const r of ROOSTERS) {
+    map[r.id] = ['default'];
+  }
+  return map;
+}
+
+export function createDefaultEquippedSkins(): Record<RoosterId, string> {
+  const map = {} as Record<RoosterId, string>;
+  for (const r of ROOSTERS) {
+    map[r.id] = 'default';
+  }
+  return map;
+}
+
 export function generatePlayerId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `plr_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -282,6 +332,8 @@ export function createDefaultProgress(
     selectedAIDifficulty: 'NORMAL',
     selectedMapId: 'farm',
     unlockedRoosters: ['pyro'],
+    unlockedSkins: createDefaultUnlockedSkins(),
+    equippedSkins: createDefaultEquippedSkins(),
     upgrades: createEmptyUpgrades(),
     skillTrees: createEmptySkillTrees(),
     unlockedSkills: createDefaultUnlockedSkills(),
@@ -304,6 +356,8 @@ export function createDefaultProgress(
       hitsLanded: 0,
       skillsUsed: 0,
       dodgesDone: 0,
+      bossSlain: 0,
+      runesCollected: 0,
       claimedIds: [],
     },
     career: {
@@ -314,6 +368,9 @@ export function createDefaultProgress(
       totalDodges: 0,
       maxComboEver: 0,
       flawlessWins: 0,
+      bossSlainTotal: 0,
+      runesCollectedTotal: 0,
+      onlineWins: 0,
       claimedAchievements: [],
     },
     matchHistory: [],
@@ -483,6 +540,29 @@ function normalizeProgress(
           ? 'HARD'
           : 'NORMAL';
 
+  const unlockedSkins = createDefaultUnlockedSkins();
+  if (parsed.unlockedSkins) {
+    for (const r of ROOSTERS) {
+      const list = parsed.unlockedSkins[r.id];
+      if (Array.isArray(list)) {
+        const clean = Array.from(
+          new Set(['default', ...list.filter((s): s is string => typeof s === 'string' && s.length > 0)])
+        );
+        unlockedSkins[r.id] = clean;
+      }
+    }
+  }
+
+  const equippedSkins = createDefaultEquippedSkins();
+  if (parsed.equippedSkins) {
+    for (const r of ROOSTERS) {
+      const eq = parsed.equippedSkins[r.id];
+      if (typeof eq === 'string' && unlockedSkins[r.id].includes(eq)) {
+        equippedSkins[r.id] = eq;
+      }
+    }
+  }
+
   const dailyMatchesDate = parsed.daily?.dateKey === today;
 
   return {
@@ -498,6 +578,8 @@ function normalizeProgress(
     selectedAIDifficulty,
     selectedMapId,
     unlockedRoosters: unlocked,
+    unlockedSkins,
+    equippedSkins,
     upgrades,
     skillTrees,
     unlockedSkills,
@@ -550,6 +632,8 @@ function normalizeProgress(
             hitsLanded: Number(parsed.daily.hitsLanded) || 0,
             skillsUsed: Number(parsed.daily.skillsUsed) || 0,
             dodgesDone: Number(parsed.daily.dodgesDone) || 0,
+            bossSlain: Number(parsed.daily.bossSlain) || 0,
+            runesCollected: Number(parsed.daily.runesCollected) || 0,
             claimedIds: Array.isArray(parsed.daily.claimedIds) ? parsed.daily.claimedIds : [],
           }
         : {
@@ -559,6 +643,8 @@ function normalizeProgress(
             hitsLanded: 0,
             skillsUsed: 0,
             dodgesDone: 0,
+            bossSlain: 0,
+            runesCollected: 0,
             claimedIds: [],
           },
     career: {
@@ -569,6 +655,9 @@ function normalizeProgress(
       totalDodges: Number(parsed.career?.totalDodges) || 0,
       maxComboEver: Number(parsed.career?.maxComboEver) || 0,
       flawlessWins: Number(parsed.career?.flawlessWins) || 0,
+      bossSlainTotal: Number(parsed.career?.bossSlainTotal) || 0,
+      runesCollectedTotal: Number(parsed.career?.runesCollectedTotal) || 0,
+      onlineWins: Number(parsed.career?.onlineWins) || 0,
       claimedAchievements: Array.isArray(parsed.career?.claimedAchievements)
         ? parsed.career.claimedAchievements
         : [],
@@ -797,6 +886,7 @@ export function getEffectiveCombatStats(
 ): {
   attackDamage: number;
   maxHp: number;
+  armor: number;
   damageReduction: number;
   moveSpeed: number;
   maxEnergy: number;
@@ -804,12 +894,13 @@ export function getEffectiveCombatStats(
   energyRegen: number;
 } {
   const base = ROOSTER_MAP[roosterId].baseStats;
-  // Balanced for 1,500 - 2,000 HP and 2 - 4 minute dynamic matches
+  // Balanced for 1,500 - 2,000 base HP, MOBA equipment scaling, and 2 - 4 minute dynamic matches
   const maxHp = Math.min(2000, Math.max(1500, Math.round(1220 + base.defense * 36 + skillTree.defense * 18)));
   return {
-    attackDamage: Math.round(7.5 + base.power * 0.44 + skillTree.attack * 0.75),
+    attackDamage: Math.round(28 + base.power * 1.35 + skillTree.attack * 2.2),
     maxHp,
-    damageReduction: Math.min(0.42, base.defense * 0.008 + skillTree.defense * 0.012),
+    armor: Math.round(base.defense * 0.8 + skillTree.defense * 1.2),
+    damageReduction: Math.min(0.28, base.defense * 0.004 + skillTree.defense * 0.008),
     moveSpeed: Math.round(192 + base.speed * 6.8 + skillTree.speed * 7.2),
     maxEnergy: Math.round(100 + base.energy * 2.2 + skillTree.stamina * 6),
     critChance: Math.min(0.36, 0.1 + skillTree.critical * 0.02),
@@ -910,6 +1001,8 @@ export function applyMatchOutcome(
           hitsLanded: 0,
           skillsUsed: 0,
           dodgesDone: 0,
+          bossSlain: 0,
+          runesCollected: 0,
           claimedIds: [],
         };
 
@@ -940,6 +1033,8 @@ export function applyMatchOutcome(
       hitsLanded: baseDaily.hitsLanded + result.stats.hitsLanded,
       skillsUsed: baseDaily.skillsUsed + result.stats.skillsUsed,
       dodgesDone: baseDaily.dodgesDone + result.stats.dodgesDone,
+      bossSlain: (baseDaily.bossSlain ?? 0) + (result.stats.bossSlain ?? 0),
+      runesCollected: (baseDaily.runesCollected ?? 0) + (result.stats.runesCollected ?? 0),
     },
     career: {
       ...progress.career,
@@ -951,6 +1046,12 @@ export function applyMatchOutcome(
       maxComboEver: Math.max(progress.career.maxComboEver, result.stats.maxCombo),
       flawlessWins:
         progress.career.flawlessWins + (result.victory && result.playerHpPercent >= 99 ? 1 : 0),
+      bossSlainTotal: (progress.career.bossSlainTotal ?? 0) + (result.stats.bossSlain ?? 0),
+      runesCollectedTotal:
+        (progress.career.runesCollectedTotal ?? 0) + (result.stats.runesCollected ?? 0),
+      onlineWins:
+        (progress.career.onlineWins ?? 0) +
+        (result.mode === 'ONLINE' && result.victory ? 1 : 0),
     },
     matchHistory: [historyEntry, ...(progress.matchHistory || [])].slice(0, MAX_MATCH_HISTORY),
   };

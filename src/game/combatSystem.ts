@@ -7,14 +7,34 @@ import {
   TelegraphEffect,
 } from '../types/game';
 import {
+  awardFighterGold,
+  hasEquipmentItem,
+  recalculateFighterStats,
+} from './equipmentSystem';
+import {awardMatchExp} from './levelSystem';
+import {
+  damageBoss,
+  resolveBossFighterCollision,
+  resolveObstacleCollisions,
+} from './mapObjectsSystem';
+import {
+  applyOffensiveHitPassive,
+  onFighterDodgePassive,
+  onFighterNormalFinisherPassive,
+  onFighterSkillCastPassive,
+  updateFighterPassiveTimers,
+} from './passiveSystem';
+import {
   executeCharacterSkill,
   getRoosterSkillBySlot,
   resolveTelegraphPayload,
 } from './skills/registry';
 import {
   spawnFloatingText,
+  spawnLightningBolt,
   spawnParticles,
   spawnShockwave,
+  spawnSlash,
   spawnTrailNode,
   triggerCameraZoom,
   triggerScreenFlash,
@@ -96,6 +116,8 @@ export function spawnProjectilePooled(
   pr.hasHit = false;
   pr.stunDuration = opts.stunDuration;
   pr.slowDuration = opts.slowDuration;
+  pr.rootDuration = opts.rootDuration ?? 0;
+  pr.knockupDuration = opts.knockupDuration ?? 0;
   pr.explodeRadius = opts.explodeRadius;
   pr.trailTimer = 0;
   world.projectiles.push(pr);
@@ -130,6 +152,8 @@ export function spawnHazardZonePooled(
       pullForce: 0,
       slowDuration: 0,
       stunDuration: 0,
+      rootDuration: 0,
+      knockupDuration: 0,
       color: '#F97316',
       secondaryColor: '#FDE047',
     };
@@ -154,6 +178,8 @@ export function spawnHazardZonePooled(
   hz.pullForce = opts.pullForce;
   hz.slowDuration = opts.slowDuration;
   hz.stunDuration = opts.stunDuration;
+  hz.rootDuration = opts.rootDuration ?? 0;
+  hz.knockupDuration = opts.knockupDuration ?? 0;
   hz.color = opts.color;
   hz.secondaryColor = opts.secondaryColor;
   world.hazardZones.push(hz);
@@ -185,6 +211,8 @@ export function spawnTelegraphPooled(
       damage: 30,
       knockback: 200,
       stunDuration: 0,
+      rootDuration: 0,
+      knockupDuration: 0,
       followOwner: false,
       trackTarget: false,
       extraCount: 0,
@@ -207,6 +235,8 @@ export function spawnTelegraphPooled(
   tg.damage = opts.damage;
   tg.knockback = opts.knockback;
   tg.stunDuration = opts.stunDuration;
+  tg.rootDuration = opts.rootDuration ?? 0;
+  tg.knockupDuration = opts.knockupDuration ?? 0;
   tg.followOwner = opts.followOwner;
   tg.trackTarget = opts.trackTarget;
   tg.extraCount = opts.extraCount;
@@ -257,6 +287,9 @@ function emitImpactEffect(
 
   defender.vx += nx * knockbackForce;
   defender.vy += ny * knockbackForce;
+  if (knockbackForce >= 260) {
+    defender.knockbackTimer = Math.max(defender.knockbackTimer, 0.18);
+  }
   defender.recoilX = nx * (isSkill || isCrit ? 10 : 5.5);
   defender.recoilY = ny * (isSkill || isCrit ? 10 : 5.5);
 
@@ -384,6 +417,8 @@ function emitImpactEffect(
   }
 }
 
+const BASE_COMBAT_DAMAGE_SCALE = 0.35;
+
 export function applyDamage(
   world: ArenaWorld,
   attacker: Fighter,
@@ -394,25 +429,81 @@ export function applyDamage(
   isSkill = false,
   forceCrit = false,
   stunDuration = 0,
-  slowDuration = 0
+  slowDuration = 0,
+  isProc = false,
+  rootDuration = 0,
+  knockupDuration = 0,
+  isNormalFinisher = false
 ): boolean {
-  if (defender.dodgeTimer > 0.03) {
-    spawnFloatingText(world, defender.x, defender.y, 'NÉ!', '#38BDF8', 0.95);
+  if (defender.invulnerableTimer > 0) {
+    spawnFloatingText(world, defender.x, defender.y, 'MIỄN THƯƠNG!', '#FDE047', 0.95);
     return false;
+  }
+  if (defender.dodgeInvulnTimer > 0 || defender.dodgeTimer > 0.04) {
+    if (defender.dodgeCounterTimer <= 0.25) {
+      defender.dodgeCounterTimer = 1.6;
+      if (defender.id === 'player') {
+        world.stats.perfectDodges += 1;
+      } else {
+        world.stats.p2PerfectDodges += 1;
+      }
+      awardMatchExp(world, defender, 12, false);
+      spawnFloatingText(world, defender.x, defender.y - 16, 'NÉ HOÀN HẢO!', '#38BDF8', 1.04);
+    }
+    return false;
+  }
+
+  let passiveBonuses = {damageMultBonus: 0, extraCritChance: 0, extraArmorPen: 0};
+  if (!isProc) {
+    passiveBonuses = applyOffensiveHitPassive(
+      world,
+      attacker,
+      defender,
+      isSkill,
+      isNormalFinisher,
+      (procRaw, procTag, procStun) => {
+        applyDamage(
+          world,
+          attacker,
+          defender,
+          procRaw,
+          75,
+          procTag,
+          true,
+          false,
+          procStun,
+          0,
+          true
+        );
+      }
+    );
+  }
+
+  let counterMult = 1;
+  if (!isProc && attacker.dodgeCounterTimer > 0) {
+    counterMult = 1.22;
+    attacker.dodgeCounterTimer = 0;
+    spawnFloatingText(world, attacker.x, attacker.y - 24, 'PHẢN CÔNG!', '#FACC15', 1.08);
   }
 
   const shadowStealthCrit =
     attacker.rooster.id === 'shadow' && attacker.stealthTimer > 0 ? 0.25 : 0;
-  const isCrit = forceCrit || Math.random() < attacker.computedStats.critChance + shadowStealthCrit;
+  const isCrit =
+    !isProc &&
+    (forceCrit ||
+      Math.random() <
+        attacker.computedStats.critChance + shadowStealthCrit + passiveBonuses.extraCritChance);
   const critMult = isCrit ? 1.42 : 1;
   const shieldMult = defender.shieldTimer > 0 ? 0.45 : 1;
+  // Hero Passive: Iron Armor takes 8% less damage from skills
+  const ironSkillMitigation = isSkill && defender.rooster.id === 'iron' ? 0.92 : 1;
 
   const chainText =
-    attacker.comboResetTimer > 0
+    !isProc && attacker.comboResetTimer > 0
       ? resolveComboChainText(attacker.lastComboAction, actionTag)
       : '';
   const comboStep = attacker.comboResetTimer > 0 ? attacker.comboCount + 1 : 1;
-  const comboMult = comboStep >= 2 ? Math.min(1.2, 1 + (comboStep - 1) * 0.05) : 1;
+  const comboMult = !isProc && comboStep >= 2 ? Math.min(1.2, 1 + (comboStep - 1) * 0.05) : 1;
 
   const recentRatio = defender.recentDamageTaken / Math.max(1, defender.maxHp);
   const comboDamping =
@@ -424,11 +515,31 @@ export function applyDamage(
           ? 0.85
           : 1;
 
+  // Apply flat & percentage skill damage bonuses from equipment + hero passive bonus
+  const scaledRaw =
+    (rawDamage + (isSkill && !isProc ? attacker.computedStats.flatSkillDamage : 0)) *
+    BASE_COMBAT_DAMAGE_SCALE *
+    (1 + passiveBonuses.damageMultBonus) *
+    counterMult *
+    (isSkill ? 1 + attacker.computedStats.skillDamageBonus : 1);
+
+  // Armor & Armor Penetration calculation
+  const effectiveArmorPen = Math.min(
+    0.72,
+    attacker.computedStats.armorPenetration + passiveBonuses.extraArmorPen
+  );
+  const effectiveArmor = Math.max(0, defender.computedStats.armor * (1 - effectiveArmorPen));
+  const armorFactor = 100 / (100 + effectiveArmor);
+  const magicResistFactor = isSkill ? 1 - defender.computedStats.magicResist * 0.45 : 1;
+
   const uncappedDmg = Math.round(
-    rawDamage *
+    scaledRaw *
       critMult *
       comboMult *
       comboDamping *
+      armorFactor *
+      magicResistFactor *
+      ironSkillMitigation *
       (1 - defender.computedStats.damageReduction) *
       shieldMult
   );
@@ -439,43 +550,238 @@ export function applyDamage(
   defender.recentDamageTaken += dmg;
   defender.comboDecayTimer = 2.6;
 
-  if (stunDuration > 0 && defender.shieldTimer <= 0) {
-    defender.stunTimer = Math.max(defender.stunTimer, stunDuration);
-  } else if (stunDuration > 0 && defender.shieldTimer > 0) {
-    defender.stunTimer = Math.max(defender.stunTimer, stunDuration * 0.45);
+  // Crowd Control & Anti-Stunlock Diminishing Returns
+  const ccScale = Math.max(0.45, 1 - defender.computedStats.magicResist);
+  const hasHardCc = stunDuration > 0 || rootDuration > 0 || knockupDuration > 0;
+  if (hasHardCc) {
+    if (defender.ccImmuneTimer > 0) {
+      spawnFloatingText(world, defender.x, defender.y - 18, 'KHÁNG KHỐNG CHẾ!', '#E2E8F0', 0.92);
+    } else {
+      const diminishFactor =
+        defender.ccChainCount === 0 ? 1 : defender.ccChainCount === 1 ? 0.72 : 0.45;
+      const shieldCcFactor = defender.shieldTimer > 0 ? 0.45 : 1;
+      const finalScale = ccScale * diminishFactor * shieldCcFactor;
+
+      if (stunDuration > 0) {
+        defender.stunTimer = Math.max(defender.stunTimer, stunDuration * finalScale);
+      }
+      if (rootDuration > 0) {
+        defender.rootTimer = Math.max(defender.rootTimer, rootDuration * finalScale);
+        spawnFloatingText(world, defender.x, defender.y - 14, 'TRÓI CHÂN!', '#C084FC', 0.94);
+      }
+      if (knockupDuration > 0) {
+        const kDur = Math.max(0.24, knockupDuration * finalScale);
+        defender.knockupTimer = Math.max(defender.knockupTimer, kDur);
+        defender.knockupVz = Math.max(defender.knockupVz, 210 + kDur * 210);
+        spawnFloatingText(world, defender.x, defender.y - 20, 'HẤT TUNG!', '#FACC15', 0.98);
+      }
+
+      defender.ccChainCount += 1;
+      defender.ccDiminishTimer = 4.0;
+      if (defender.ccChainCount >= 3) {
+        defender.ccImmuneTimer = 1.6;
+        defender.ccChainCount = 0;
+      }
+    }
   }
   if (slowDuration > 0) {
-    defender.slowTimer = Math.max(defender.slowTimer, slowDuration);
+    defender.slowTimer = Math.max(defender.slowTimer, slowDuration * ccScale);
   }
 
-  const slotDef = attacker.skills[0];
-  const gain = actionTag === slotDef?.id ? 11 : isSkill ? 3 : 10;
-  attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + gain);
+  const gain = isProc ? 0 : isSkill ? 3 : isNormalFinisher ? 14 : 10;
+  if (gain > 0) {
+    attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + gain);
+  }
   defender.energy = Math.min(defender.maxEnergy, defender.energy + 5);
 
-  if (attacker.comboResetTimer > 0) {
-    attacker.comboCount += 1;
-  } else {
-    attacker.comboCount = 1;
+  if (!isProc) {
+    if (attacker.comboResetTimer > 0) {
+      attacker.comboCount += 1;
+    } else {
+      attacker.comboCount = 1;
+    }
+    attacker.comboResetTimer = 2.3;
+    attacker.lastComboAction = actionTag;
+    attacker.comboChainLabel = chainText;
   }
-  attacker.comboResetTimer = 2.3;
-  attacker.lastComboAction = actionTag;
-  attacker.comboChainLabel = chainText;
 
+  // Lifesteal heal on real combat hits
+  if (!isProc && attacker.computedStats.lifesteal > 0 && attacker.hp > 0 && attacker.hp < attacker.maxHp) {
+    const lifestealAmt = Math.min(
+      attacker.maxHp - attacker.hp,
+      Math.max(1, Math.round(dmg * attacker.computedStats.lifesteal))
+    );
+    if (lifestealAmt > 0) {
+      attacker.hp += lifestealAmt;
+      if (lifestealAmt >= 6) {
+        spawnFloatingText(world, attacker.x, attacker.y + 6, `+${lifestealAmt}`, '#4ADE80', 0.85);
+      }
+    }
+  }
+
+  // Passive: Lưỡi Hái Linh Hồn (+7 Energy per hit, 0.5s ICD)
+  if (!isProc && attacker.soulHarvestCooldown <= 0 && hasEquipmentItem(attacker, 'luoi_hai_linh_hon')) {
+    attacker.soulHarvestCooldown = 0.5;
+    attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + 7);
+  }
+
+  // Track match stats & award damage gold + Match EXP
   if (attacker.id === 'player') {
     world.stats.damageDealt += dmg;
-    world.stats.hitsLanded += 1;
+    if (!isProc) world.stats.hitsLanded += 1;
     world.stats.maxCombo = Math.max(world.stats.maxCombo, attacker.comboCount);
   } else {
     world.stats.damageTaken += dmg;
     world.stats.p2DamageDealt += dmg;
-    world.stats.p2HitsLanded += 1;
+    if (!isProc) world.stats.p2HitsLanded += 1;
     world.stats.p2MaxCombo = Math.max(world.stats.p2MaxCombo, attacker.comboCount);
+  }
+
+  awardFighterGold(attacker, dmg * 0.44);
+  if (!isProc) {
+    awardMatchExp(world, attacker, dmg * 0.08 + (isSkill ? 12 : 7), false);
+  }
+
+  // One-time combat gold milestones
+  const dmgSoFar = attacker.id === 'player' ? world.stats.damageDealt : world.stats.p2DamageDealt;
+  if (dmgSoFar >= 800 && !attacker.achievedMilestones.includes('dmg800')) {
+    attacker.achievedMilestones.push('dmg800');
+    awardFighterGold(attacker, 100);
+    spawnFloatingText(world, attacker.x, attacker.y - 24, '+100 VÀNG!', '#FACC15', 1.0);
+  }
+  if (dmgSoFar >= 1600 && !attacker.achievedMilestones.includes('dmg1600')) {
+    attacker.achievedMilestones.push('dmg1600');
+    awardFighterGold(attacker, 120);
+    spawnFloatingText(world, attacker.x, attacker.y - 24, '+120 VÀNG!', '#FACC15', 1.04);
+  }
+  if (attacker.comboCount >= 4 && !attacker.achievedMilestones.includes('combo4')) {
+    attacker.achievedMilestones.push('combo4');
+    awardFighterGold(attacker, 80);
+    spawnFloatingText(world, attacker.x, attacker.y - 28, 'LIÊN KÍCH +80G!', '#FACC15', 1.0);
   }
 
   emitImpactEffect(world, attacker, defender, actionTag, dmg, isCrit, isSkill, knockbackForce);
 
+  // Passive: Cung Sấm Sét (28% chance chain lightning bonus hit, 1.2s ICD, non-recursive)
+  if (
+    !isProc &&
+    defender.hp > 0 &&
+    attacker.lightningProcCooldown <= 0 &&
+    hasEquipmentItem(attacker, 'cung_sam_set') &&
+    Math.random() < 0.28
+  ) {
+    attacker.lightningProcCooldown = 1.2;
+    spawnLightningBolt(world, attacker.x, attacker.y, defender.x, defender.y, '#38BDF8', 0.26, 4.5, 18, 1);
+    spawnShockwave(world, {
+      x: defender.x,
+      y: defender.y,
+      startRadius: 10,
+      maxRadius: 56,
+      color: '#7DD3FC',
+      life: 0.2,
+      lineWidth: 4,
+    });
+    soundEngine.playSkillSfx('lightning');
+    applyDamage(world, attacker, defender, 88, 70, 'ITEM_CUNG_SAM_SET', true, false, 0.15, 0, true);
+  }
+
+  // Passive: Giáp Gai (reflect % damage to attacker on non-proc hit, 0.25s ICD)
+  if (
+    !isProc &&
+    defender.computedStats.reflectRatio > 0 &&
+    defender.reflectCooldown <= 0 &&
+    attacker.hp > 0 &&
+    attacker.invulnerableTimer <= 0
+  ) {
+    defender.reflectCooldown = 0.25;
+    const reflectDmg = Math.min(32, Math.max(4, Math.round(dmg * defender.computedStats.reflectRatio)));
+    attacker.hp = Math.max(1, attacker.hp - reflectDmg);
+    spawnFloatingText(world, attacker.x, attacker.y - 12, `PHẢN -${reflectDmg}`, '#C084FC', 0.88);
+    spawnParticles(world, attacker.x, attacker.y, 4, ['#C084FC', '#F472B6'], 'spark', 40, 120, 3, 5, 0.22);
+  }
+
+  // Passive: Áo Choàng Bất Diệt (auto shield when HP drops <= 35%, 28s ICD)
+  if (
+    defender.hp > 0 &&
+    defender.hp <= defender.maxHp * 0.35 &&
+    defender.immortalShieldCooldown <= 0 &&
+    hasEquipmentItem(defender, 'ao_choang_bat_diet')
+  ) {
+    defender.immortalShieldCooldown = 28;
+    defender.shieldTimer = Math.max(defender.shieldTimer, 3.0);
+    defender.shieldMaxTimer = Math.max(defender.shieldMaxTimer, 3.0);
+    spawnShockwave(world, {
+      x: defender.x,
+      y: defender.y,
+      startRadius: 18,
+      maxRadius: 112,
+      color: '#60A5FA',
+      life: 0.32,
+      lineWidth: 6,
+    });
+    spawnFloatingText(world, defender.x, defender.y - 26, 'LÁ CHẮN BẤT DIỆT!', '#93C5FD', 1.15);
+    soundEngine.playShieldBlock();
+  }
+
+  // Passive: Phượng Hoàng Tái Sinh (revive once per 95s cooldown on lethal hit)
+  if (
+    defender.hp <= 0 &&
+    defender.phoenixReviveCooldown <= 0 &&
+    hasEquipmentItem(defender, 'phuong_hoang_tai_sinh')
+  ) {
+    defender.phoenixReviveCooldown = 95;
+    defender.hp = Math.max(1, Math.round(defender.maxHp * 0.42));
+    defender.displayHp = defender.hp;
+    defender.energy = Math.min(defender.maxEnergy, Math.round(defender.maxEnergy * 0.5));
+    defender.invulnerableTimer = 1.0;
+    defender.stunTimer = 0;
+    defender.slowTimer = 0;
+
+    // Knock attacker back cleanly during rebirth burst
+    const pdx = attacker.x - defender.x;
+    const pdy = attacker.y - defender.y;
+    const pdist = Math.hypot(pdx, pdy) || 1;
+    attacker.vx += (pdx / pdist) * 340;
+    attacker.vy += (pdy / pdist) * 340;
+
+    // Award takedown bounty to attacker
+    awardFighterGold(attacker, 180);
+
+    spawnShockwave(world, {
+      x: defender.x,
+      y: defender.y,
+      startRadius: 20,
+      maxRadius: 155,
+      color: '#FB923C',
+      life: 0.42,
+      lineWidth: 8,
+    });
+    spawnParticles(
+      world,
+      defender.x,
+      defender.y,
+      20,
+      ['#F97316', '#FDE047', '#FFFFFF'],
+      'ember',
+      110,
+      280,
+      5,
+      11,
+      0.55,
+      {additive: true}
+    );
+    spawnFloatingText(world, defender.x, defender.y - 34, 'PHƯỢNG HOÀNG TÁI SINH!', '#FACC15', 1.32, {
+      isCombo: true,
+    });
+    triggerScreenFlash(world, '#FDE047', 0.25, 0.18);
+    triggerShake(world, 10, 0.24);
+    soundEngine.playSkillSfx('fire');
+    return true;
+  }
+
   if (defender.hp <= 0 && !world.koPendingWinner) {
+    awardFighterGold(attacker, 180);
+    awardMatchExp(world, attacker, 140, true);
     world.koPendingWinner = attacker.id;
     world.slowMoTimer = 0.72;
     world.crowdExcitementTimer = 2.6;
@@ -488,6 +794,33 @@ export function applyDamage(
   }
 
   return true;
+}
+
+export function applyBossDamageToFighter(
+  world: ArenaWorld,
+  defender: Fighter,
+  rawDmg: number,
+  knockbackForce: number
+): void {
+  if (defender.hp <= 0 || defender.invulnerableTimer > 0) return;
+  if (defender.dodgeInvulnTimer > 0 || defender.dodgeTimer > 0.04) {
+    if (defender.dodgeCounterTimer <= 0.25) {
+      defender.dodgeCounterTimer = 1.6;
+      spawnFloatingText(world, defender.x, defender.y - 16, 'NÉ ĐÒN BOSS!', '#38BDF8', 0.96);
+    }
+    return;
+  }
+  const shieldMult = defender.shieldTimer > 0 ? 0.45 : 1;
+  const dmg = Math.max(8, Math.round(rawDmg * (1 - defender.computedStats.damageReduction) * shieldMult));
+  defender.hp = Math.max(1, defender.hp - dmg);
+  const dx = defender.x - world.boss.x;
+  const dy = defender.y - world.boss.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  defender.vx += (dx / dist) * knockbackForce;
+  defender.vy += (dy / dist) * knockbackForce;
+  defender.hitFlashTimer = 0.14;
+  defender.hitFlashColor = '#F97316';
+  spawnFloatingText(world, defender.x, defender.y - 12, `BOSS -${dmg}`, '#FB923C', 1.0);
 }
 
 export function applyHealPulse(world: ArenaWorld, actor: Fighter, amountWanted: number): void {
@@ -541,8 +874,25 @@ function buildSkillContext(
       isSkill: boolean,
       forceCrit = false,
       stunDur = 0,
-      slowDur = 0
-    ) => applyDamage(world, atk, dfn, raw, kb, tag, isSkill, forceCrit, stunDur, slowDur),
+      slowDur = 0,
+      rootDur = 0,
+      knockupDur = 0
+    ) =>
+      applyDamage(
+        world,
+        atk,
+        dfn,
+        raw,
+        kb,
+        tag,
+        isSkill,
+        forceCrit,
+        stunDur,
+        slowDur,
+        false,
+        rootDur,
+        knockupDur
+      ),
     applyHeal: (a: Fighter, amt: number) => applyHealPulse(world, a, amt),
     spawnProjectile: (opts: Omit<Projectile, 'id' | 'prevX' | 'prevY' | 'hasHit' | 'trailTimer'>) =>
       spawnProjectilePooled(world, opts),
@@ -559,11 +909,94 @@ function buildSkillContext(
 export function canActivateSkill(actor: Fighter, slotIndex: number): boolean {
   const slot = actor.skills[slotIndex];
   if (!slot) return false;
-  if (actor.stunTimer > 0 || actor.dashTimer > 0 || actor.dodgeTimer > 0) return false;
-  if (slotIndex === 0 && (actor.attackWindup > 0 || actor.attackCooldown > 0)) return false;
+  if (actor.stunTimer > 0 || actor.knockupTimer > 0 || actor.dashTimer > 0 || actor.dodgeTimer > 0) {
+    return false;
+  }
+  const def = getRoosterSkillBySlot(actor.rooster.id, slotIndex);
+  if (actor.rootTimer > 0 && def && (def.archetype === 'dash' || def.archetype === 'blink')) {
+    return false;
+  }
   if (slot.cooldown > 0) return false;
   if (actor.energy < slot.energyCost) return false;
   if (slot.chargesRemaining !== null && slot.chargesRemaining <= 0) return false;
+  return true;
+}
+
+/**
+ * 4-Hit Zero-Cooldown Normal Attack Chain (Click/Hold Mouse, Mobile Attack Button, or P2 Numpad0).
+ * Paced smoothly by animation cycle & attackSpeedBonus (NO skill cooldown).
+ */
+export function performNormalAttack(
+  world: ArenaWorld,
+  actor: Fighter,
+  target: Fighter
+): boolean {
+  if (
+    actor.attackCooldown > 0 ||
+    actor.attackWindup > 0 ||
+    actor.stunTimer > 0 ||
+    actor.knockupTimer > 0 ||
+    actor.dashTimer > 0 ||
+    actor.dodgeTimer > 0 ||
+    actor.castLockTimer > 0
+  ) {
+    return false;
+  }
+
+  const dx = target.x - actor.x;
+  const dy = target.y - actor.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  if (dist < 220) {
+    actor.angle = Math.atan2(dy, dx);
+  }
+
+  const step = actor.normalAttackStep % 4;
+  actor.normalAttackStep = (step + 1) % 4;
+  actor.normalComboResetTimer = 1.45;
+
+  const aspScale = 1 + actor.computedStats.attackSpeedBonus;
+  const cycleDur = actor.normalAttackCycleDuration || Math.max(0.21, 0.33 / aspScale);
+  actor.attackCooldown = cycleDur;
+  actor.attackCooldownMax = cycleDur;
+  actor.attackWindup = Math.max(0.025, (step === 3 ? 0.055 : 0.04) / aspScale);
+  actor.attackActive = Math.max(0.08, 0.11 / aspScale);
+  actor.attackHasHit = false;
+  actor.squashTimer = 0.16;
+
+  const lunge = step === 3 ? 165 : 95;
+  actor.vx += Math.cos(actor.angle) * lunge;
+  actor.vy += Math.sin(actor.angle) * lunge;
+
+  const swingOffsets = [-0.26, 0.26, -0.34, 0];
+  const isFinisher = step === 3;
+  spawnSlash(world, {
+    x: actor.x + Math.cos(actor.angle) * (isFinisher ? 30 : 24),
+    y: actor.y + Math.sin(actor.angle) * (isFinisher ? 30 : 24),
+    angle: actor.angle + swingOffsets[step],
+    radius: isFinisher ? 76 : 58,
+    color: actor.rooster.palette.accent,
+    coreColor: isFinisher ? '#FEF08A' : '#FFFFFF',
+    life: isFinisher ? 0.22 : 0.14,
+    arcSpan: isFinisher ? Math.PI * 1.15 : Math.PI * 0.78,
+    thickness: isFinisher ? 15 : 9,
+  });
+
+  if (isFinisher) {
+    spawnShockwave(world, {
+      x: actor.x + Math.cos(actor.angle) * 24,
+      y: actor.y + Math.sin(actor.angle) * 24,
+      startRadius: 10,
+      maxRadius: 64,
+      color: actor.rooster.palette.accent,
+      life: 0.2,
+      lineWidth: 5,
+    });
+    onFighterNormalFinisherPassive(world, actor, target, (opts) =>
+      spawnProjectilePooled(world, opts)
+    );
+  }
+
+  soundEngine.playSkillSfx(`attack_${actor.rooster.id}`);
   return true;
 }
 
@@ -573,11 +1006,13 @@ export function tryDodge(
   dirX: number,
   dirY: number
 ): boolean {
+  // Dodge has ZERO cooldown (dodgeCooldownMax = 0) and is gated only by active states/CC
   if (
-    actor.dodgeCooldown > 0 ||
     actor.dodgeTimer > 0 ||
     actor.dashTimer > 0 ||
-    actor.stunTimer > 0
+    actor.stunTimer > 0 ||
+    actor.rootTimer > 0 ||
+    actor.knockupTimer > 0
   ) {
     return false;
   }
@@ -594,14 +1029,27 @@ export function tryDodge(
 
   actor.dodgeDirX = dx;
   actor.dodgeDirY = dy;
-  actor.dodgeTimer = 0.26;
-  actor.dodgeCooldown = actor.dodgeCooldownMax;
+  actor.dodgeTimer = 0.22;
+  actor.dodgeInvulnTimer = 0.14;
+  actor.dodgeCooldown = 0;
+  actor.dodgeCooldownMax = 0;
   actor.castLockTimer = 0;
   actor.angle = Math.atan2(dy, dx);
   actor.squashTimer = 0.2;
 
   actor.lastComboAction = 'DODGE';
   actor.comboResetTimer = Math.max(actor.comboResetTimer, 1.8);
+
+  if (actor.dodgeGoldCooldown <= 0) {
+    actor.dodgeGoldCooldown = 2.5;
+    awardFighterGold(actor, 12);
+  }
+  awardMatchExp(world, actor, 6, false);
+  onFighterDodgePassive(world, actor);
+
+  if (hasEquipmentItem(actor, 'giay_anh_bo')) {
+    actor.speedBoostTimer = Math.max(actor.speedBoostTimer, 1.5);
+  }
 
   if (actor.id === 'player') {
     world.stats.dodgesDone += 1;
@@ -615,8 +1063,8 @@ export function tryDodge(
     angle: actor.angle,
     radius: actor.radius,
     color: '#38BDF8',
-    life: 0.22,
-    maxLife: 0.22,
+    life: 0.2,
+    maxLife: 0.2,
     kind: 'dodge',
   });
   spawnParticles(
@@ -649,28 +1097,28 @@ export function tryActivateSkillSlot(
 
   actor.energy -= slot.energyCost;
   slot.cooldown = slot.cooldownMax;
-  if (slotIndex === 0) {
-    actor.attackCooldown = slot.cooldownMax;
-  }
   if (slot.chargesRemaining !== null) {
     slot.chargesRemaining = Math.max(0, slot.chargesRemaining - 1);
   }
 
+  actor.skillAnimTimer = slotIndex === 0 ? 0.24 : 0.42;
+  actor.activeSkillSlot = slotIndex;
+  actor.activeSkillName = def.name;
+  actor.activeSkillBannerTimer = slotIndex === 0 ? 0.9 : 1.45;
+  actor.activeSkillBannerColor = def.accentColor;
+  if (actor.id === 'player') {
+    world.stats.skillsUsed += 1;
+  } else {
+    world.stats.p2SkillsUsed += 1;
+  }
   if (slotIndex > 0) {
-    actor.skillAnimTimer = 0.42;
-    actor.activeSkillSlot = slotIndex;
-    actor.activeSkillName = def.name;
-    actor.activeSkillBannerTimer = 1.45;
-    actor.activeSkillBannerColor = def.accentColor;
-    if (actor.id === 'player') {
-      world.stats.skillsUsed += 1;
-    } else {
-      world.stats.p2SkillsUsed += 1;
-    }
     spawnFloatingText(world, actor.x, actor.y - 16, `${def.name.toUpperCase()}!`, def.accentColor, 1.08);
     triggerHaptic(world, 24);
   }
   actor.squashTimer = 0.22;
+
+  onFighterSkillCastPassive(world, actor, slotIndex);
+  awardMatchExp(world, actor, 6, false);
 
   const ctx = buildSkillContext(world, actor, target, slotIndex);
   executeCharacterSkill(ctx);
@@ -689,8 +1137,8 @@ export function applyFighterCommand(
   for (let i = 0; i < cmd.skillSlotsQueued.length; i++) {
     tryActivateSkillSlot(world, actor, target, cmd.skillSlotsQueued[i]);
   }
-  if (cmd.attackQueued) {
-    tryActivateSkillSlot(world, actor, target, 0);
+  if (cmd.attackQueued || cmd.normalAttackHeld) {
+    performNormalAttack(world, actor, target);
   }
   if (cmd.dodgeQueued) {
     tryDodge(world, actor, cmd.moveX, cmd.moveY);
@@ -701,9 +1149,19 @@ export function updateFighterTimers(world: ArenaWorld, fighter: Fighter, dt: num
   const prevShield = fighter.shieldTimer;
   const prevWindSpin = fighter.windSpinTimer;
 
+  const wasGaleTailwind = fighter.rooster.id === 'gale' && fighter.passiveActiveTimer > 0;
+
   fighter.attackCooldown = Math.max(0, fighter.attackCooldown - dt);
-  fighter.dodgeCooldown = Math.max(0, fighter.dodgeCooldown - dt);
+  if (fighter.normalComboResetTimer > 0) {
+    fighter.normalComboResetTimer -= dt;
+    if (fighter.normalComboResetTimer <= 0) {
+      fighter.normalAttackStep = 0;
+    }
+  }
+  fighter.dodgeCooldown = 0;
   fighter.dodgeTimer = Math.max(0, fighter.dodgeTimer - dt);
+  fighter.dodgeInvulnTimer = Math.max(0, fighter.dodgeInvulnTimer - dt);
+  fighter.dodgeCounterTimer = Math.max(0, fighter.dodgeCounterTimer - dt);
   fighter.skillAnimTimer = Math.max(0, fighter.skillAnimTimer - dt);
   fighter.activeSkillBannerTimer = Math.max(0, fighter.activeSkillBannerTimer - dt);
   if (fighter.skillAnimTimer === 0) {
@@ -789,12 +1247,58 @@ export function updateFighterTimers(world: ArenaWorld, fighter: Fighter, dt: num
 
   fighter.speedBoostTimer = Math.max(0, fighter.speedBoostTimer - dt);
   fighter.slowTimer = Math.max(0, fighter.slowTimer - dt);
+  fighter.rootTimer = Math.max(0, fighter.rootTimer - dt);
+  fighter.knockbackTimer = Math.max(0, fighter.knockbackTimer - dt);
+  fighter.ccImmuneTimer = Math.max(0, fighter.ccImmuneTimer - dt);
+  if (fighter.ccDiminishTimer > 0) {
+    fighter.ccDiminishTimer -= dt;
+    if (fighter.ccDiminishTimer <= 0) {
+      fighter.ccChainCount = 0;
+    }
+  }
+  if (fighter.knockupTimer > 0 || fighter.knockupZ > 0) {
+    fighter.knockupTimer = Math.max(0, fighter.knockupTimer - dt);
+    fighter.knockupZ += fighter.knockupVz * dt;
+    fighter.knockupVz -= 1350 * dt;
+    if (fighter.knockupZ <= 0) {
+      fighter.knockupZ = 0;
+      fighter.knockupVz = 0;
+    }
+  }
+
   fighter.stealthTimer = Math.max(0, fighter.stealthTimer - dt);
   fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
   fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
   fighter.squashTimer = Math.max(0, fighter.squashTimer - dt);
   fighter.dustTimer = Math.max(0, fighter.dustTimer - dt);
   fighter.animTimer += dt;
+
+  // Equipment & gold timers
+  fighter.immortalShieldCooldown = Math.max(0, fighter.immortalShieldCooldown - dt);
+  fighter.phoenixReviveCooldown = Math.max(0, fighter.phoenixReviveCooldown - dt);
+  fighter.lightningProcCooldown = Math.max(0, fighter.lightningProcCooldown - dt);
+  fighter.soulHarvestCooldown = Math.max(0, fighter.soulHarvestCooldown - dt);
+  fighter.reflectCooldown = Math.max(0, fighter.reflectCooldown - dt);
+  fighter.invulnerableTimer = Math.max(0, fighter.invulnerableTimer - dt);
+  fighter.dodgeGoldCooldown = Math.max(0, fighter.dodgeGoldCooldown - dt);
+  fighter.lastPurchasedBannerTimer = Math.max(0, fighter.lastPurchasedBannerTimer - dt);
+  fighter.aiShopTimer = Math.max(0, fighter.aiShopTimer - dt);
+
+  fighter.passiveGoldTimer -= dt;
+  if (fighter.passiveGoldTimer <= 0) {
+    fighter.passiveGoldTimer += 0.5;
+    awardFighterGold(fighter, 5); // +10 Gold/sec
+    awardMatchExp(world, fighter, 6.75, false); // +13.5 EXP/sec passive trickle
+  }
+
+  const target = fighter.id === 'player' ? world.enemy : world.player;
+  const isMoving = Math.hypot(fighter.vx, fighter.vy) > 35;
+  updateFighterPassiveTimers(world, fighter, target, isMoving, dt);
+
+  const isGaleTailwind = fighter.rooster.id === 'gale' && fighter.passiveActiveTimer > 0;
+  if (wasGaleTailwind !== isGaleTailwind) {
+    recalculateFighterStats(fighter);
+  }
 
   const recoilDecay = Math.exp(-18 * dt);
   fighter.recoilX *= recoilDecay;
@@ -884,6 +1388,18 @@ export function updateAttackFrames(
           attacker.dashStunDuration,
           0
         );
+      } else if (
+        world.boss.active &&
+        Math.hypot(world.boss.x - attacker.x, world.boss.y - attacker.y) <=
+          attacker.radius + world.boss.radius + 16
+      ) {
+        attacker.dashHasHit = true;
+        damageBoss(
+          world,
+          attacker,
+          attacker.computedStats.attackDamage * attacker.dashDamageMult,
+          true
+        );
       }
     }
   }
@@ -899,30 +1415,46 @@ export function updateAttackFrames(
   if (attacker.attackActive > 0) {
     attacker.attackActive -= dt;
     if (!attacker.attackHasHit) {
+      const executedStep = (attacker.normalAttackStep + 3) % 4;
+      const isFinisher = executedStep === 3;
+      const stepMults = [0.88, 0.96, 1.06, 1.38];
       const dx = defender.x - attacker.x;
       const dy = defender.y - attacker.y;
       const dist = Math.hypot(dx, dy);
-      const reach = attacker.rooster.id === 'gale' ? 102 : 94;
+      const reach = (attacker.rooster.id === 'gale' ? 102 : 95) + (isFinisher ? 16 : 0);
       if (dist <= reach) {
         const angleToDef = Math.atan2(dy, dx);
         let diff = angleToDef - attacker.angle;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) <= 1.32) {
+        if (Math.abs(diff) <= (isFinisher ? 1.5 : 1.32)) {
           attacker.attackHasHit = true;
-          const jSkill = attacker.skills[0];
-          const jDef = getRoosterSkillBySlot(attacker.rooster.id, 0);
-          const dmgMult = jDef ? jDef.damageMultiplier : 1;
-          const lvScale = 1 + ((jSkill?.level ?? 1) - 1) * 0.06;
+          const kb = (attacker.rooster.id === 'iron' ? 215 : 165) + (isFinisher ? 135 : 0);
           applyDamage(
             world,
             attacker,
             defender,
-            attacker.computedStats.attackDamage * dmgMult * lvScale,
-            attacker.rooster.id === 'iron' ? 285 : 235,
-            jSkill?.id ?? 'ATTACK',
-            false
+            attacker.computedStats.attackDamage * stepMults[executedStep],
+            kb,
+            `NORMAL_HIT_${executedStep + 1}`,
+            false,
+            false,
+            0,
+            0,
+            false,
+            0,
+            0,
+            isFinisher
           );
+        }
+      }
+      if (!attacker.attackHasHit && world.boss.active) {
+        const bdx = world.boss.x - attacker.x;
+        const bdy = world.boss.y - attacker.y;
+        const bDist = Math.hypot(bdx, bdy);
+        if (bDist <= reach + 18) {
+          attacker.attackHasHit = true;
+          damageBoss(world, attacker, attacker.computedStats.attackDamage * stepMults[executedStep], false);
         }
       }
     }
@@ -1028,6 +1560,17 @@ export function stepProjectiles(world: ArenaWorld, dt: number): void {
     }
 
     if (!pr.hasHit && !expired) {
+      for (let k = 0; k < world.obstacles.length; k++) {
+        const ob = world.obstacles[k];
+        if (ob.kind === 'pillar' && Math.hypot(ob.x - pr.x, ob.y - pr.y) <= ob.radius + pr.radius) {
+          spawnParticles(world, pr.x, pr.y, 4, [pr.color, '#FDE047'], 'spark', 50, 120, 3, 5, 0.2);
+          expired = true;
+          break;
+        }
+      }
+    }
+
+    if (!pr.hasHit && !expired) {
       const distToTarget = Math.hypot(target.x - pr.x, target.y - pr.y);
       if (distToTarget <= pr.radius + target.radius) {
         pr.hasHit = true;
@@ -1041,7 +1584,10 @@ export function stepProjectiles(world: ArenaWorld, dt: number): void {
           true,
           false,
           pr.stunDuration,
-          pr.slowDuration
+          pr.slowDuration,
+          false,
+          pr.rootDuration ?? 0,
+          pr.knockupDuration ?? 0
         );
         if (pr.explodeRadius > 0) {
           spawnShockwave(world, {
@@ -1068,6 +1614,15 @@ export function stepProjectiles(world: ArenaWorld, dt: number): void {
             {additive: true}
           );
         }
+        if (!pr.pierce) {
+          expired = true;
+        }
+      } else if (
+        world.boss.active &&
+        Math.hypot(world.boss.x - pr.x, world.boss.y - pr.y) <= pr.radius + world.boss.radius
+      ) {
+        pr.hasHit = true;
+        damageBoss(world, owner, pr.damage, true);
         if (!pr.pierce) {
           expired = true;
         }
@@ -1156,8 +1711,18 @@ export function stepHazardZones(world: ArenaWorld, dt: number): void {
           true,
           false,
           hz.stunDuration,
-          hz.slowDuration
+          hz.slowDuration,
+          false,
+          hz.rootDuration ?? 0,
+          hz.knockupDuration ?? 0
         );
+      }
+      if (
+        world.boss.active &&
+        !hz.skillId.startsWith('ENV_') &&
+        Math.hypot(hz.x - world.boss.x, hz.y - world.boss.y) <= hz.radius + world.boss.radius * 0.8
+      ) {
+        damageBoss(world, owner, hz.damagePerTick, true);
       }
     }
   }
@@ -1226,9 +1791,19 @@ export function integrateMovement(
   const moveX = rawLen > 1 ? rawMoveX / rawLen : rawMoveX;
   const moveY = rawLen > 1 ? rawMoveY / rawLen : rawMoveY;
 
-  if (fighter.stunTimer > 0 || fighter.castLockTimer > 0) {
+  if (fighter.stunTimer > 0 || fighter.knockupTimer > 0 || fighter.castLockTimer > 0) {
     fighter.vx *= Math.pow(0.02, dt);
     fighter.vy *= Math.pow(0.02, dt);
+  } else if (fighter.rootTimer > 0) {
+    fighter.vx *= Math.pow(0.015, dt);
+    fighter.vy *= Math.pow(0.015, dt);
+    if (moveX * moveX + moveY * moveY > 0.0144) {
+      const targetAngle = Math.atan2(moveY, moveX);
+      let diff = targetAngle - fighter.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      fighter.angle += diff * Math.min(1, dt * 26);
+    }
   } else if (fighter.dashTimer > 0) {
     const dashSpeed = fighter.computedStats.moveSpeed * fighter.dashSpeedMult;
     fighter.x += fighter.dashDirX * dashSpeed * dt;
@@ -1332,6 +1907,9 @@ export function integrateMovement(
       fighter.vy -= outwardDot * ny;
     }
   }
+
+  resolveObstacleCollisions(fighter, world.obstacles);
+  resolveBossFighterCollision(world, fighter);
 }
 
 export function resolveFighterCollision(a: Fighter, b: Fighter): void {
@@ -1360,7 +1938,19 @@ export function updateFighterAnimState(world: ArenaWorld, f: Fighter): void {
     f.animState = world.koPendingWinner === f.id ? 'victory' : 'defeat';
     return;
   }
-  if (f.hitFlashTimer > 0.04 || f.stunTimer > 0) {
+  if (f.knockupTimer > 0 || f.hp <= 0) {
+    f.animState = 'knockdown';
+    return;
+  }
+  if (f.knockbackTimer > 0) {
+    f.animState = 'knockback';
+    return;
+  }
+  if (f.dodgeTimer > 0) {
+    f.animState = 'dodge';
+    return;
+  }
+  if (f.hitFlashTimer > 0.04 || f.stunTimer > 0 || f.rootTimer > 0) {
     f.animState = 'hit';
     return;
   }
@@ -1372,7 +1962,7 @@ export function updateFighterAnimState(world: ArenaWorld, f: Fighter): void {
     f.animState = 'attack';
     return;
   }
-  if (Math.hypot(f.vx, f.vy) > 30 || f.dodgeTimer > 0) {
+  if (Math.hypot(f.vx, f.vy) > 30) {
     f.animState = 'run';
     return;
   }

@@ -2,21 +2,26 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   Activity,
   Clock,
+  Coins,
   Home,
   Monitor,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Shield,
+  ShoppingBag,
   Smartphone,
   Swords,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
   Wind,
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
+import {EQUIPMENT_MAP, MAX_INVENTORY_SLOTS} from '../data/equipment';
 import {AI_DIFFICULTY_MAP, ARENA_MAPS, ROOSTERS} from '../data/roosters';
 import {
   ArenaWorld,
@@ -26,18 +31,27 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../game/engine';
+import {buyEquipmentItem, getSellValue, sellEquipmentItem} from '../game/equipmentSystem';
 import {KeyboardInputManager} from '../game/inputManager';
+import {canUpgradeSkillSlot, upgradeInMatchSkillSlot} from '../game/levelSystem';
+import {applyNetSnapshotToWorld} from '../game/netSnapshotSync';
+import {NetRole} from '../game/netTypes';
 import {PlayerController} from '../game/playerController';
 import {renderArenaWorld} from '../game/renderer';
 import {getRoosterSkills} from '../game/skills/registry';
-import {getActiveVfxCount} from '../game/vfxEngine';
+import {getActiveVfxCount, spawnFloatingText} from '../game/vfxEngine';
 import {FighterCommand} from '../game/worldTypes';
 import {ResolvedLayout} from '../hooks/useDeviceLayout';
+import {multiplayerClient} from '../services/multiplayerClient';
 import {
   AIDifficulty,
   ArenaMapId,
   ArenaTier,
   CombatSkillId,
+  ComputedCombatStats,
+  EquipmentIconId,
+  EquippedItemEntry,
+  Fighter,
   GameMode,
   GameSettings,
   MatchPhase,
@@ -46,6 +60,8 @@ import {
   RoosterSkillTree,
   SkillSlotRuntime,
 } from '../types/game';
+import {EquipmentIcon} from './EquipmentIcon';
+import {EquipmentShopModal} from './EquipmentShopModal';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon} from './SkillIcon';
 
@@ -54,6 +70,11 @@ interface ArenaScreenProps {
   aiDifficulty?: AIDifficulty;
   playerRooster: RoosterDefinition;
   p2Rooster?: RoosterDefinition;
+  playerSkinId?: string;
+  enemySkinId?: string;
+  onlineLocalRole?: NetRole;
+  onlinePlayerName?: string;
+  onlineEnemyName?: string;
   playerSkillTree: RoosterSkillTree;
   playerSkillLevels?: Partial<Record<CombatSkillId, number>>;
   playerCharacterSkillLevels?: Partial<Record<string, number>>;
@@ -74,12 +95,35 @@ interface HudSnapshot {
   playerEnergy: number;
   playerMaxEnergy: number;
   playerShielded: boolean;
+  playerGold: number;
+  playerLevel: number;
+  playerExp: number;
+  playerExpToNext: number;
+  playerSkillPoints: number;
+  playerNormalStep: number;
+  playerCounterReady: boolean;
+  playerPassiveStacks: number;
+  playerPassiveCharge: number;
+  playerInventory: EquippedItemEntry[];
+  playerComputedStats: ComputedCombatStats;
+  playerBannerItem: string;
+  playerBannerTimer: number;
   enemyHp: number;
   enemyDisplayHp: number;
   enemyMaxHp: number;
   enemyEnergy: number;
   enemyMaxEnergy: number;
   enemyShielded: boolean;
+  enemyGold: number;
+  enemyLevel: number;
+  enemyExp: number;
+  enemyExpToNext: number;
+  enemySkillPoints: number;
+  enemyNormalStep: number;
+  enemyInventory: EquippedItemEntry[];
+  enemyComputedStats: ComputedCombatStats;
+  enemyBannerItem: string;
+  enemyBannerTimer: number;
   dodgeCooldown: number;
   dodgeCooldownMax: number;
   p2DodgeCooldown: number;
@@ -98,6 +142,8 @@ interface HudSnapshot {
   damageDealt: number;
   p2DamageDealt: number;
   elapsedSec: number;
+  bossActive: boolean;
+  bossRespawnSec: number;
 }
 
 interface PerformanceMetrics {
@@ -109,6 +155,25 @@ interface PerformanceMetrics {
   loopTimeMs: number;
   inputEvents: number;
 }
+
+const DEFAULT_COMPUTED_STATS: ComputedCombatStats = {
+  attackDamage: 50,
+  maxHp: 1650,
+  armor: 10,
+  moveSpeed: 215,
+  damageReduction: 0.04,
+  energyRegen: 6.5,
+  maxEnergy: 100,
+  critChance: 0.08,
+  attackSpeedBonus: 0,
+  armorPenetration: 0,
+  lifesteal: 0,
+  cooldownReduction: 0,
+  skillDamageBonus: 0,
+  flatSkillDamage: 0,
+  magicResist: 0,
+  reflectRatio: 0,
+};
 
 const P2_KEY_LABELS = ['N1', 'N2', 'N3', 'N4', 'N5', 'N6'];
 
@@ -124,6 +189,82 @@ function formatClock(sec: number): string {
   const m = String(Math.floor(total / 60)).padStart(2, '0');
   const s = String(total % 60).padStart(2, '0');
   return `${m}:${s}`;
+}
+
+function buildHudFromWorld(world: ArenaWorld): HudSnapshot {
+  const p = world.player;
+  const e = world.enemy;
+  const bannerOwner = p.activeSkillBannerTimer >= e.activeSkillBannerTimer ? p : e;
+  const bannerOwnerLabel =
+    world.mode === 'LOCAL_2P'
+      ? bannerOwner.id === 'player'
+        ? 'P1'
+        : 'P2'
+      : world.mode === 'ONLINE'
+        ? bannerOwner.id === 'player'
+          ? 'P1'
+          : 'P2'
+        : bannerOwner.id === 'player'
+          ? ''
+          : 'AI';
+
+  return {
+    playerHp: p.hp,
+    playerDisplayHp: p.displayHp,
+    playerMaxHp: p.maxHp,
+    playerEnergy: p.energy,
+    playerMaxEnergy: p.maxEnergy,
+    playerShielded: p.shieldTimer > 0,
+    playerGold: p.gold,
+    playerLevel: p.matchLevel,
+    playerExp: p.matchExp,
+    playerExpToNext: p.matchExpToNext,
+    playerSkillPoints: p.skillPoints,
+    playerNormalStep: p.normalAttackStep,
+    playerCounterReady: p.dodgeCounterTimer > 0,
+    playerPassiveStacks: p.passiveStacks,
+    playerPassiveCharge: p.passiveCharge,
+    playerInventory: p.inventory.map((item) => ({...item})),
+    playerComputedStats: {...p.computedStats},
+    playerBannerItem: p.lastPurchasedItemName,
+    playerBannerTimer: p.lastPurchasedBannerTimer,
+    enemyHp: e.hp,
+    enemyDisplayHp: e.displayHp,
+    enemyMaxHp: e.maxHp,
+    enemyEnergy: e.energy,
+    enemyMaxEnergy: e.maxEnergy,
+    enemyShielded: e.shieldTimer > 0,
+    enemyGold: e.gold,
+    enemyLevel: e.matchLevel,
+    enemyExp: e.matchExp,
+    enemyExpToNext: e.matchExpToNext,
+    enemySkillPoints: e.skillPoints,
+    enemyNormalStep: e.normalAttackStep,
+    enemyInventory: e.inventory.map((item) => ({...item})),
+    enemyComputedStats: {...e.computedStats},
+    enemyBannerItem: e.lastPurchasedItemName,
+    enemyBannerTimer: e.lastPurchasedBannerTimer,
+    dodgeCooldown: p.dodgeCooldown,
+    dodgeCooldownMax: p.dodgeCooldownMax,
+    p2DodgeCooldown: e.dodgeCooldown,
+    p2DodgeCooldownMax: e.dodgeCooldownMax,
+    attackCooldown: p.attackCooldown,
+    attackCooldownMax: p.attackCooldownMax,
+    skills: p.skills.map((s) => ({...s})),
+    p2Skills: e.skills.map((s) => ({...s})),
+    activeSkillName: bannerOwner.activeSkillName,
+    activeSkillBannerTimer: bannerOwner.activeSkillBannerTimer,
+    activeSkillBannerColor: bannerOwner.activeSkillBannerColor,
+    activeSkillOwnerLabel: bannerOwnerLabel,
+    combo: p.comboCount,
+    comboChainLabel: p.comboChainLabel,
+    p2Combo: e.comboCount,
+    damageDealt: world.stats.damageDealt,
+    p2DamageDealt: world.stats.p2DamageDealt,
+    elapsedSec: world.elapsedTime,
+    bossActive: world.boss.active,
+    bossRespawnSec: Math.ceil(Math.max(0, world.bossRespawnTimer)),
+  };
 }
 
 function CooldownCircle({
@@ -166,6 +307,11 @@ export function ArenaScreen({
   aiDifficulty = 'NORMAL',
   playerRooster,
   p2Rooster,
+  playerSkinId = 'default',
+  enemySkinId = 'default',
+  onlineLocalRole = 'player',
+  onlinePlayerName,
+  onlineEnemyName,
   playerSkillTree,
   playerSkillLevels,
   playerCharacterSkillLevels,
@@ -178,7 +324,13 @@ export function ArenaScreen({
   onChangeSetup,
   onExitToMenu,
 }: ArenaScreenProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportSizeRef = useRef<{width: number; height: number}>({
+    width: WORLD_WIDTH,
+    height: WORLD_HEIGHT,
+  });
+
   const worldRef = useRef<ArenaWorld | null>(null);
   const phaseRef = useRef<MatchPhase>('COUNTDOWN');
   const countdownRef = useRef<number>(3);
@@ -187,14 +339,27 @@ export function ArenaScreen({
   onMatchFinishRef.current = onMatchFinish;
 
   const isLocal2P = mode === 'LOCAL_2P';
+  const isOnlineMode = mode === 'ONLINE';
+  const localRole: NetRole = isOnlineMode ? onlineLocalRole : 'player';
   const diffDef = AI_DIFFICULTY_MAP[aiDifficulty] || AI_DIFFICULTY_MAP.NORMAL;
 
   const [phase, setPhase] = useState<MatchPhase>('COUNTDOWN');
   const [countdownText, setCountdownText] = useState<string>('3');
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [confirmRestartKey, setConfirmRestartKey] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const shopOpenRef = useRef(false);
+  const [shopBuyer, setShopBuyer] = useState<NetRole>(localRole);
+  const [onlineMenuOpen, setOnlineMenuOpen] = useState(false);
+  const onlineMenuOpenRef = useRef(false);
+  const forceHudSyncRef = useRef(false);
+  const [pingMs, setPingMs] = useState<number>(multiplayerClient.pingMs);
+  const [disconnectNotice, setDisconnectNotice] = useState<string>('');
+
   const [enemyRooster, setEnemyRooster] = useState<RoosterDefinition>(() =>
-    isLocal2P && p2Rooster ? p2Rooster : pickEnemyRooster(playerRooster.id, aiDifficulty)
+    (isLocal2P || isOnlineMode) && p2Rooster
+      ? p2Rooster
+      : pickEnemyRooster(playerRooster.id, aiDifficulty)
   );
 
   const activeMap = ARENA_MAPS.find((m) => m.id === mapId) || ARENA_MAPS[0];
@@ -232,18 +397,41 @@ export function ArenaScreen({
     playerEnergy: 60,
     playerMaxEnergy: 100,
     playerShielded: false,
+    playerGold: 400,
+    playerLevel: 1,
+    playerExp: 0,
+    playerExpToNext: 180,
+    playerSkillPoints: 1,
+    playerNormalStep: 0,
+    playerCounterReady: false,
+    playerPassiveStacks: 0,
+    playerPassiveCharge: 0,
+    playerInventory: [],
+    playerComputedStats: {...DEFAULT_COMPUTED_STATS},
+    playerBannerItem: '',
+    playerBannerTimer: 0,
     enemyHp: 1650,
     enemyDisplayHp: 1650,
     enemyMaxHp: 1650,
     enemyEnergy: 60,
     enemyMaxEnergy: 100,
     enemyShielded: false,
+    enemyGold: 400,
+    enemyLevel: 1,
+    enemyExp: 0,
+    enemyExpToNext: 180,
+    enemySkillPoints: 1,
+    enemyNormalStep: 0,
+    enemyInventory: [],
+    enemyComputedStats: {...DEFAULT_COMPUTED_STATS},
+    enemyBannerItem: '',
+    enemyBannerTimer: 0,
     dodgeCooldown: 0,
-    dodgeCooldownMax: 1.25,
+    dodgeCooldownMax: 0,
     p2DodgeCooldown: 0,
-    p2DodgeCooldownMax: 1.25,
+    p2DodgeCooldownMax: 0,
     attackCooldown: 0,
-    attackCooldownMax: 0.4,
+    attackCooldownMax: 0.34,
     skills: [],
     p2Skills: [],
     activeSkillName: '',
@@ -256,6 +444,8 @@ export function ArenaScreen({
     damageDealt: 0,
     p2DamageDealt: 0,
     elapsedSec: 0,
+    bossActive: false,
+    bossRespawnSec: 26,
   });
 
   const blurActiveControl = () => {
@@ -264,11 +454,43 @@ export function ArenaScreen({
     }
   };
 
+  const setShopVisible = useCallback((next: boolean) => {
+    shopOpenRef.current = next;
+    setShopOpen(next);
+    if (next) {
+      inputManagerRef.current?.setMouseAttackHeld(false);
+      inputManagerRef.current?.setMobileAttackHeld(false);
+    }
+  }, []);
+
+  const toggleShop = useCallback(() => {
+    if (phaseRef.current !== 'FIGHTING') return;
+    soundEngine.unlock();
+    soundEngine.playClick();
+    if (isOnlineMode) {
+      setShopBuyer(localRole);
+    }
+    setShopVisible(!shopOpenRef.current);
+  }, [isOnlineMode, localRole, setShopVisible]);
+
+  const openShopFor = useCallback(
+    (buyer: 'player' | 'enemy') => {
+      if (phaseRef.current !== 'FIGHTING') return;
+      soundEngine.unlock();
+      soundEngine.playClick();
+      setShopBuyer(isOnlineMode ? localRole : buyer);
+      setShopVisible(true);
+    },
+    [isOnlineMode, localRole, setShopVisible]
+  );
+
   const initMatch = useCallback(
     (nextEnemy?: RoosterDefinition) => {
       const opponent =
         nextEnemy ||
-        (isLocal2P && p2Rooster ? p2Rooster : pickEnemyRooster(playerRooster.id, aiDifficulty));
+        ((isLocal2P || isOnlineMode) && p2Rooster
+          ? p2Rooster
+          : pickEnemyRooster(playerRooster.id, aiDifficulty));
       setEnemyRooster(opponent);
       const w = createArenaWorld(
         playerRooster,
@@ -285,6 +507,11 @@ export function ArenaScreen({
         mode,
         aiDifficulty
       );
+      w.player.skinId = playerSkinId;
+      w.enemy.skinId = enemySkinId;
+      if (isOnlineMode && multiplayerClient.latestSnapshot) {
+        applyNetSnapshotToWorld(w, multiplayerClient.latestSnapshot);
+      }
       worldRef.current = w;
       phaseRef.current = 'COUNTDOWN';
       countdownRef.current = 2.4;
@@ -292,49 +519,27 @@ export function ArenaScreen({
       setPhase('COUNTDOWN');
       setCountdownText('3');
       setMatchResult(null);
+      setDisconnectNotice('');
       setConfirmRestartKey(false);
-      inputManagerRef.current?.setMode(mode);
+      setShopVisible(false);
+      setOnlineMenuOpen(false);
+      onlineMenuOpenRef.current = false;
+      setShopBuyer(localRole);
+      inputManagerRef.current?.setMode(isOnlineMode ? 'AI' : mode);
       inputManagerRef.current?.clearAll();
       blurActiveControl();
-      setHud({
-        playerHp: w.player.hp,
-        playerDisplayHp: w.player.displayHp,
-        playerMaxHp: w.player.maxHp,
-        playerEnergy: w.player.energy,
-        playerMaxEnergy: w.player.maxEnergy,
-        playerShielded: false,
-        enemyHp: w.enemy.hp,
-        enemyDisplayHp: w.enemy.displayHp,
-        enemyMaxHp: w.enemy.maxHp,
-        enemyEnergy: w.enemy.energy,
-        enemyMaxEnergy: w.enemy.maxEnergy,
-        enemyShielded: false,
-        dodgeCooldown: 0,
-        dodgeCooldownMax: w.player.dodgeCooldownMax,
-        p2DodgeCooldown: 0,
-        p2DodgeCooldownMax: w.enemy.dodgeCooldownMax,
-        attackCooldown: 0,
-        attackCooldownMax: w.player.attackCooldownMax,
-        skills: w.player.skills.map((s) => ({...s})),
-        p2Skills: w.enemy.skills.map((s) => ({...s})),
-        activeSkillName: '',
-        activeSkillBannerTimer: 0,
-        activeSkillBannerColor: playerRooster.palette.accent,
-        activeSkillOwnerLabel: '',
-        combo: 0,
-        comboChainLabel: '',
-        p2Combo: 0,
-        damageDealt: 0,
-        p2DamageDealt: 0,
-        elapsedSec: 0,
-      });
+      setHud(buildHudFromWorld(w));
     },
     [
       mode,
       isLocal2P,
+      isOnlineMode,
+      localRole,
       aiDifficulty,
       playerRooster,
       p2Rooster,
+      playerSkinId,
+      enemySkinId,
       playerSkillTree,
       playerSkillLevels,
       playerCharacterSkillLevels,
@@ -344,6 +549,7 @@ export function ArenaScreen({
       settings.reduceShake,
       settings.reduceFlash,
       mapId,
+      setShopVisible,
     ]
   );
 
@@ -369,9 +575,201 @@ export function ArenaScreen({
   const handleRestart = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playClick();
+    if (isOnlineMode) {
+      multiplayerClient.rematchRequest();
+      onChangeSetup?.();
+      return;
+    }
     initMatch();
     soundEngine.startArenaMusic(mapId);
-  }, [initMatch, mapId]);
+  }, [initMatch, isOnlineMode, mapId, onChangeSetup]);
+
+  const handleBuyItem = useCallback(
+    (buyerId: 'player' | 'enemy', itemId: EquipmentIconId) => {
+      if (isOnlineMode) {
+        soundEngine.playPurchase();
+        multiplayerClient.buyItem(itemId);
+        return;
+      }
+      const world = worldRef.current;
+      if (!world || phaseRef.current !== 'FIGHTING') return;
+      const fighter: Fighter =
+        buyerId === 'enemy' && world.mode === 'LOCAL_2P' ? world.enemy : world.player;
+      const res = buyEquipmentItem(fighter, itemId, world.elapsedTime);
+      if (res.ok) {
+        soundEngine.playPurchase();
+        const def = EQUIPMENT_MAP[itemId];
+        if (def) {
+          spawnFloatingText(world, fighter.x, fighter.y - 28, `+${def.name}`, '#FACC15', 1.02);
+        }
+        forceHudSyncRef.current = true;
+        setHud(buildHudFromWorld(world));
+      }
+    },
+    [isOnlineMode]
+  );
+
+  const handleSellSlot = useCallback(
+    (buyerId: 'player' | 'enemy', slotIndex: number) => {
+      if (isOnlineMode) {
+        soundEngine.playPurchase();
+        multiplayerClient.sellSlot(slotIndex);
+        return;
+      }
+      const world = worldRef.current;
+      if (!world || phaseRef.current !== 'FIGHTING') return;
+      const fighter: Fighter =
+        buyerId === 'enemy' && world.mode === 'LOCAL_2P' ? world.enemy : world.player;
+      const removed = fighter.inventory[slotIndex];
+      const refundEstimate = removed ? getSellValue(removed.purchasePrice) : 0;
+      const res = sellEquipmentItem(fighter, slotIndex);
+      if (res.ok) {
+        soundEngine.playPurchase();
+        spawnFloatingText(world, fighter.x, fighter.y - 24, `+${refundEstimate}G`, '#FDE047', 0.96);
+        forceHudSyncRef.current = true;
+        setHud(buildHudFromWorld(world));
+      }
+    },
+    [isOnlineMode]
+  );
+
+  const handleUpgradeSkillSlot = useCallback(
+    (targetId: 'player' | 'enemy', slotIndex: number) => {
+      if (isOnlineMode) {
+        soundEngine.unlock();
+        soundEngine.playPurchase();
+        multiplayerClient.upgradeSkill(slotIndex);
+        return;
+      }
+      const world = worldRef.current;
+      if (!world || phaseRef.current !== 'FIGHTING') return;
+      const fighter: Fighter =
+        targetId === 'enemy' && world.mode === 'LOCAL_2P' ? world.enemy : world.player;
+      if (upgradeInMatchSkillSlot(world, fighter, slotIndex)) {
+        soundEngine.unlock();
+        soundEngine.playPurchase();
+        forceHudSyncRef.current = true;
+        setHud(buildHudFromWorld(world));
+      }
+    },
+    [isOnlineMode]
+  );
+
+  // Authoritative Server Snapshot & MatchOver Subscription for Online PvP
+  useEffect(() => {
+    if (!isOnlineMode) return;
+    let lastP1Hp = 9999;
+    let lastP2Hp = 9999;
+
+    const unsub = multiplayerClient.subscribe({
+      onPingMs: (ms) => setPingMs(ms),
+      onWorldSnapshot: (snap) => {
+        const world = worldRef.current;
+        if (!world) return;
+        applyNetSnapshotToWorld(world, snap);
+        setDisconnectNotice(snap.disconnectNotice || '');
+
+        if (snap.player.hp < lastP1Hp - 4 || snap.enemy.hp < lastP2Hp - 4) {
+          soundEngine.playHit(false);
+        }
+        lastP1Hp = snap.player.hp;
+        lastP2Hp = snap.enemy.hp;
+
+        if (snap.phase === 'COUNTDOWN') {
+          const displayNum = Math.ceil(Math.max(0.1, snap.countdownSec) / 0.8);
+          if (displayNum !== lastCountdownIntRef.current && displayNum >= 1 && displayNum <= 3) {
+            lastCountdownIntRef.current = displayNum;
+            setCountdownText(String(displayNum));
+            soundEngine.playCountdown(false);
+          }
+        } else if (snap.phase === 'FIGHTING' && phaseRef.current === 'COUNTDOWN') {
+          phaseRef.current = 'FIGHTING';
+          setPhase('FIGHTING');
+          setCountdownText('CHIẾN!');
+          soundEngine.playCountdown(true);
+          if (soundEngine.isUnlocked()) {
+            soundEngine.startArenaMusic(snap.mapId);
+          }
+        }
+        forceHudSyncRef.current = true;
+      },
+      onMatchOver: (payload) => {
+        const world = worldRef.current;
+        if (!world) return;
+        applyNetSnapshotToWorld(world, payload.snapshot);
+        setShopVisible(false);
+        setOnlineMenuOpen(false);
+        onlineMenuOpenRef.current = false;
+        phaseRef.current = 'FINISHED';
+        setPhase('FINISHED');
+        soundEngine.stopMusic();
+
+        const victory = payload.winner === localRole;
+        if (victory) soundEngine.playVictory();
+        else soundEngine.playDefeat();
+
+        const myFighter = localRole === 'player' ? world.player : world.enemy;
+        const oppFighter = localRole === 'player' ? world.enemy : world.player;
+        const hpPct = Math.round((myFighter.hp / Math.max(1, myFighter.maxHp)) * 100);
+        const oppHpPct = Math.round((oppFighter.hp / Math.max(1, oppFighter.maxHp)) * 100);
+        const raw = payload.snapshot.stats;
+
+        const mappedStats =
+          localRole === 'player'
+            ? raw
+            : {
+                ...raw,
+                damageDealt: raw.p2DamageDealt,
+                damageTaken: raw.damageDealt,
+                hitsLanded: raw.p2HitsLanded,
+                dodgesDone: raw.p2DodgesDone,
+                skillsUsed: raw.p2SkillsUsed,
+                maxCombo: raw.p2MaxCombo,
+                perfectDodges: raw.p2PerfectDodges,
+                bossSlain: raw.p2BossSlain,
+                runesCollected: raw.p2RunesCollected,
+                p2DamageDealt: raw.damageDealt,
+                p2HitsLanded: raw.hitsLanded,
+                p2DodgesDone: raw.dodgesDone,
+                p2SkillsUsed: raw.skillsUsed,
+                p2MaxCombo: raw.maxCombo,
+                p2PerfectDodges: raw.perfectDodges,
+                p2BossSlain: raw.bossSlain,
+                p2RunesCollected: raw.runesCollected,
+              };
+
+        const finalized = onMatchFinishRef.current({
+          victory,
+          winnerId: payload.winner,
+          mode: 'ONLINE',
+          playerHpPercent: hpPct,
+          p2HpPercent: oppHpPct,
+          playerLevel: myFighter.matchLevel,
+          p2Level: oppFighter.matchLevel,
+          playerGoldEarned: myFighter.goldEarnedTotal,
+          p2GoldEarned: oppFighter.goldEarnedTotal,
+          playerInventory: myFighter.inventory.map((i) => ({...i})),
+          p2Inventory: oppFighter.inventory.map((i) => ({...i})),
+          coinsEarned: victory ? 160 + raw.bossSlain * 20 : 65,
+          xpEarned: victory ? 120 : 50,
+          stats: mappedStats,
+          tierName: payload.reason === 'disconnect' ? 'Online PvP (Đối thủ thoát)' : 'Online PvP 1v1',
+          enemyRoosterName: oppFighter.rooster.name,
+          playerRoosterId: myFighter.rooster.id,
+          enemyRoosterId: oppFighter.rooster.id,
+        });
+        setMatchResult(finalized);
+      },
+      onRoomClosed: () => {
+        if (phaseRef.current !== 'FINISHED') {
+          onExitToMenu();
+        }
+      },
+    });
+    return () => {
+      unsub();
+    };
+  }, [isOnlineMode, localRole, onExitToMenu, setShopVisible]);
 
   // Dedicated Dual-Player KeyboardInputManager (event.code, anti-hold, clean blur/visibility reset)
   useEffect(() => {
@@ -379,7 +777,27 @@ export function ArenaScreen({
       {
         isFighting: () => phaseRef.current === 'FIGHTING',
         onUnlockAudio: () => soundEngine.unlock(),
+        onToggleShop: () => {
+          toggleShop();
+        },
         onEscape: () => {
+          if (shopOpenRef.current) {
+            setShopVisible(false);
+            blurActiveControl();
+            return;
+          }
+          if (isOnlineMode) {
+            if (phaseRef.current === 'FIGHTING') {
+              const nextOpen = !onlineMenuOpenRef.current;
+              onlineMenuOpenRef.current = nextOpen;
+              setOnlineMenuOpen(nextOpen);
+              if (nextOpen) inputManagerRef.current?.clearAll();
+              else blurActiveControl();
+            } else if (phaseRef.current === 'FINISHED') {
+              setConfirmRestartKey(false);
+            }
+            return;
+          }
           if (phaseRef.current === 'FIGHTING') {
             inputManagerRef.current?.clearAll();
             phaseRef.current = 'PAUSED';
@@ -395,6 +813,12 @@ export function ArenaScreen({
           }
         },
         onEnter: () => {
+          if (isOnlineMode && onlineMenuOpenRef.current) {
+            onlineMenuOpenRef.current = false;
+            setOnlineMenuOpen(false);
+            blurActiveControl();
+            return;
+          }
           if (phaseRef.current === 'PAUSED') {
             blurActiveControl();
             phaseRef.current = 'FIGHTING';
@@ -424,36 +848,67 @@ export function ArenaScreen({
         onFocusLost: () => {
           joyPointerIdRef.current = null;
           setJoyKnob({x: 0, y: 0, active: false});
+          if (isOnlineMode) {
+            inputManagerRef.current?.clearAll();
+            return;
+          }
           if (phaseRef.current === 'FIGHTING') {
+            setShopVisible(false);
             phaseRef.current = 'PAUSED';
             setPhase('PAUSED');
             soundEngine.stopMusic();
           }
         },
       },
-      mode
+      isOnlineMode ? 'AI' : mode
     );
 
     inputManagerRef.current = manager;
     manager.attach();
+    const releasePointerAttack = () => {
+      manager.setMouseAttackHeld(false);
+      manager.setMobileAttackHeld(false);
+    };
+    window.addEventListener('pointerup', releasePointerAttack);
+    window.addEventListener('pointercancel', releasePointerAttack);
     return () => {
+      window.removeEventListener('pointerup', releasePointerAttack);
+      window.removeEventListener('pointercancel', releasePointerAttack);
       manager.detach();
       if (inputManagerRef.current === manager) {
         inputManagerRef.current = null;
       }
     };
-  }, [handleRestart, mode]);
+  }, [handleRestart, isOnlineMode, mode, setShopVisible, toggleShop]);
 
-  // Fixed-Timestep 60Hz Physics + Sub-Frame Interpolated Rendering Loop (60/120/144Hz smooth)
+  // Fixed-Timestep 60Hz Physics + Full-Screen ResizeObserver + Sub-Frame Interpolated Rendering Loop
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1.25 : 2);
-    canvas.width = WORLD_WIDTH * dpr;
-    canvas.height = WORLD_HEIGHT * dpr;
+    const getDpr = () => Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1.25 : 2);
+
+    const updateCanvasSize = () => {
+      const rect = container.getBoundingClientRect();
+      const vw = Math.max(320, Math.round(rect.width));
+      const vh = Math.max(320, Math.round(rect.height));
+      const dpr = getDpr();
+      viewportSizeRef.current = {width: vw, height: vh};
+      const targetW = Math.round(vw * dpr);
+      const targetH = Math.round(vh * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+    };
+
+    updateCanvasSize();
+    const ro = new ResizeObserver(updateCanvasSize);
+    ro.observe(container);
+    window.addEventListener('resize', updateCanvasSize);
 
     const FIXED_DT = 1 / 60;
     const MAX_FRAME_DT = 0.1;
@@ -472,6 +927,7 @@ export function ArenaScreen({
       moveX: 0,
       moveY: 0,
       attackQueued: false,
+      normalAttackHeld: false,
       dodgeQueued: false,
       skillSlotsQueued: [],
     };
@@ -479,6 +935,7 @@ export function ArenaScreen({
       moveX: 0,
       moveY: 0,
       attackQueued: false,
+      normalAttackHeld: false,
       dodgeQueued: false,
       skillSlotsQueued: [],
     };
@@ -487,6 +944,7 @@ export function ArenaScreen({
       moveX: 0,
       moveY: 0,
       attackQueued: false,
+      normalAttackHeld: false,
       dodgeQueued: false,
       skillSlotQueued: null,
       skillSlotsQueued: p1Cmd.skillSlotsQueued,
@@ -495,10 +953,19 @@ export function ArenaScreen({
       moveX: 0,
       moveY: 0,
       attackQueued: false,
+      normalAttackHeld: false,
       dodgeQueued: false,
       skillSlotQueued: null,
       skillSlotsQueued: p2Cmd.skillSlotsQueued,
     };
+
+    let netSendTimer = 0;
+    let lastSentMoveX = 0;
+    let lastSentMoveY = 0;
+    let lastSentHeld = false;
+    let pendingNetAttack = false;
+    let pendingNetDodge = false;
+    const pendingNetSkills: number[] = [];
 
     const loop = (now: number) => {
       const frameMs = Math.max(0.01, now - lastTime);
@@ -512,7 +979,42 @@ export function ArenaScreen({
       if (world) {
         let loopExecMs = 0;
 
-        if (phaseRef.current === 'COUNTDOWN') {
+        if (isOnlineMode) {
+          // Server-authoritative loop: capture local controls cleanly and send to server at ~30Hz or immediately on actions
+          if (phaseRef.current === 'FIGHTING') {
+            p1ControllerRef.current.readCommandFromManager(manager, p1Cmd);
+            if (p1Cmd.attackQueued) pendingNetAttack = true;
+            if (p1Cmd.dodgeQueued) pendingNetDodge = true;
+            if (p1Cmd.skillSlotsQueued.length > 0) {
+              pendingNetSkills.push(...p1Cmd.skillSlotsQueued);
+              p1Cmd.skillSlotsQueued.length = 0;
+            }
+            netSendTimer += frameDt;
+            const moveChanged =
+              Math.abs(p1Cmd.moveX - lastSentMoveX) > 0.05 ||
+              Math.abs(p1Cmd.moveY - lastSentMoveY) > 0.05 ||
+              p1Cmd.normalAttackHeld !== lastSentHeld;
+            const hasQueuedAction =
+              pendingNetAttack || pendingNetDodge || pendingNetSkills.length > 0;
+            if (hasQueuedAction || moveChanged || netSendTimer >= 0.033) {
+              netSendTimer = 0;
+              lastSentMoveX = p1Cmd.moveX;
+              lastSentMoveY = p1Cmd.moveY;
+              lastSentHeld = p1Cmd.normalAttackHeld;
+              multiplayerClient.sendInput({
+                moveX: p1Cmd.moveX,
+                moveY: p1Cmd.moveY,
+                attackQueued: pendingNetAttack,
+                normalAttackHeld: p1Cmd.normalAttackHeld,
+                dodgeQueued: pendingNetDodge,
+                skillSlotsQueued: pendingNetSkills.splice(0, pendingNetSkills.length),
+              });
+              pendingNetAttack = false;
+              pendingNetDodge = false;
+            }
+          }
+          accumulator = 0;
+        } else if (phaseRef.current === 'COUNTDOWN') {
           accumulator = 0;
           countdownRef.current -= frameDt;
           const displayNum = Math.ceil(countdownRef.current / 0.8);
@@ -541,6 +1043,7 @@ export function ArenaScreen({
             p1Input.moveX = p1Cmd.moveX;
             p1Input.moveY = p1Cmd.moveY;
             p1Input.attackQueued = p1Cmd.attackQueued;
+            p1Input.normalAttackHeld = p1Cmd.normalAttackHeld;
             p1Input.dodgeQueued = p1Cmd.dodgeQueued;
 
             if (world.mode === 'LOCAL_2P') {
@@ -548,6 +1051,7 @@ export function ArenaScreen({
               p2Input.moveX = p2Cmd.moveX;
               p2Input.moveY = p2Cmd.moveY;
               p2Input.attackQueued = p2Cmd.attackQueued;
+              p2Input.normalAttackHeld = p2Cmd.normalAttackHeld;
               p2Input.dodgeQueued = p2Cmd.dodgeQueued;
               stepArenaWorld(world, p1Input, FIXED_DT, p2Input);
             } else {
@@ -576,6 +1080,7 @@ export function ArenaScreen({
           }
 
           if (world.winner) {
+            setShopVisible(false);
             phaseRef.current = 'FINISHED';
             setPhase('FINISHED');
             soundEngine.stopMusic();
@@ -593,6 +1098,12 @@ export function ArenaScreen({
                 mode: 'LOCAL_2P',
                 playerHpPercent: hpPct,
                 p2HpPercent: p2HpPct,
+                playerLevel: world.player.matchLevel,
+                p2Level: world.enemy.matchLevel,
+                playerGoldEarned: world.player.goldEarnedTotal,
+                p2GoldEarned: world.enemy.goldEarnedTotal,
+                playerInventory: world.player.inventory.map((i) => ({...i})),
+                p2Inventory: world.enemy.inventory.map((i) => ({...i})),
                 coinsEarned: 0,
                 xpEarned: 0,
                 leveledUp: false,
@@ -609,10 +1120,13 @@ export function ArenaScreen({
                 ? Math.round(
                     aiCfg.rewardCoins +
                       (hpPct >= 60 ? 25 : 0) +
-                      Math.min(35, world.stats.maxCombo * 4)
+                      Math.min(35, world.stats.maxCombo * 4) +
+                      world.stats.bossSlain * 20
                   )
                 : Math.round(aiCfg.rewardCoins * 0.35);
-              const xpEarned = victory ? aiCfg.rewardXp : Math.round(aiCfg.rewardXp * 0.4);
+              const xpEarned = victory
+                ? aiCfg.rewardXp + world.stats.bossSlain * 15
+                : Math.round(aiCfg.rewardXp * 0.4);
 
               if (victory) soundEngine.playVictory();
               else soundEngine.playDefeat();
@@ -624,6 +1138,12 @@ export function ArenaScreen({
                 aiDifficulty: world.aiDifficulty,
                 playerHpPercent: hpPct,
                 p2HpPercent: p2HpPct,
+                playerLevel: world.player.matchLevel,
+                p2Level: world.enemy.matchLevel,
+                playerGoldEarned: world.player.goldEarnedTotal,
+                p2GoldEarned: world.enemy.goldEarnedTotal,
+                playerInventory: world.player.inventory.map((i) => ({...i})),
+                p2Inventory: world.enemy.inventory.map((i) => ({...i})),
                 coinsEarned,
                 xpEarned,
                 stats: {...world.stats},
@@ -640,28 +1160,28 @@ export function ArenaScreen({
         }
 
         const interpAlpha = phaseRef.current === 'FIGHTING' ? accumulator / FIXED_DT : 1;
-
-        ctx.save();
-        ctx.scale(dpr, dpr);
-        renderArenaWorld(ctx, world, interpAlpha);
-        ctx.restore();
+        const dpr = getDpr();
+        const {width: vw, height: vh} = viewportSizeRef.current;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderArenaWorld(ctx, world, interpAlpha, vw, vh);
 
         const p = world.player;
         const e = world.enemy;
         const p1SkillSig = p.skills
-          .map((s) => `${s.cooldown.toFixed(1)}:${s.chargesRemaining ?? -1}`)
+          .map((s) => `${s.level}:${s.cooldown.toFixed(1)}:${s.chargesRemaining ?? -1}`)
           .join(',');
         const p2SkillSig =
-          world.mode === 'LOCAL_2P'
-            ? e.skills.map((s) => `${s.cooldown.toFixed(1)}:${s.chargesRemaining ?? -1}`).join(',')
-            : '';
+          world.mode === 'LOCAL_2P' || world.mode === 'ONLINE'
+            ? e.skills
+                .map((s) => `${s.level}:${s.cooldown.toFixed(1)}:${s.chargesRemaining ?? -1}`)
+                .join(',')
+            : `${e.matchLevel}:${e.skillPoints}`;
+        const p1InvSig = p.inventory.map((i) => i.itemId).join(',');
+        const p2InvSig = e.inventory.map((i) => i.itemId).join(',');
 
-        const bannerOwner =
-          p.activeSkillBannerTimer >= e.activeSkillBannerTimer
-            ? p
-            : e;
+        const bannerOwner = p.activeSkillBannerTimer >= e.activeSkillBannerTimer ? p : e;
         const bannerOwnerLabel =
-          world.mode === 'LOCAL_2P'
+          world.mode === 'LOCAL_2P' || world.mode === 'ONLINE'
             ? bannerOwner.id === 'player'
               ? 'P1'
               : 'P2'
@@ -669,42 +1189,12 @@ export function ArenaScreen({
               ? ''
               : 'AI';
 
-        const hudSig = `${Math.round(p.hp)}:${Math.round(p.displayHp)}|${Math.floor(p.energy)}|${p.shieldTimer > 0 ? 1 : 0}|${Math.round(e.hp)}:${Math.round(e.displayHp)}|${Math.floor(e.energy)}|${e.shieldTimer > 0 ? 1 : 0}|${p.dodgeCooldown.toFixed(1)}|${e.dodgeCooldown.toFixed(1)}|${p.attackCooldown.toFixed(1)}|${p.comboCount}|${e.comboCount}|${world.stats.damageDealt}|${world.stats.p2DamageDealt}|${Math.floor(world.elapsedTime)}|${bannerOwner.activeSkillBannerTimer > 0 ? `${bannerOwnerLabel}:${bannerOwner.activeSkillName}` : ''}|${p1SkillSig}|${p2SkillSig}`;
+        const hudSig = `${Math.round(p.hp)}:${Math.round(p.displayHp)}:${p.maxHp}|${Math.floor(p.energy)}:${p.maxEnergy}|${p.gold}|${p.matchLevel}:${Math.floor(p.matchExp / 10)}:${p.skillPoints}:${p.normalAttackStep}:${p.dodgeCounterTimer > 0 ? 1 : 0}:${p.passiveStacks}|${p1InvSig}|${p.lastPurchasedBannerTimer > 0 ? p.lastPurchasedItemName : ''}|${p.shieldTimer > 0 ? 1 : 0}|${Math.round(e.hp)}:${Math.round(e.displayHp)}:${e.maxHp}|${Math.floor(e.energy)}:${e.maxEnergy}|${e.gold}|${e.matchLevel}:${e.skillPoints}|${p2InvSig}|${e.lastPurchasedBannerTimer > 0 ? e.lastPurchasedItemName : ''}|${e.shieldTimer > 0 ? 1 : 0}|${p.dodgeCooldown.toFixed(1)}|${e.dodgeCooldown.toFixed(1)}|${p.attackCooldown.toFixed(1)}|${p.comboCount}|${e.comboCount}|${world.stats.damageDealt}|${world.stats.p2DamageDealt}|${Math.floor(world.elapsedTime)}|${world.boss.active ? 1 : 0}:${Math.ceil(world.bossRespawnTimer)}|${bannerOwner.activeSkillBannerTimer > 0 ? `${bannerOwnerLabel}:${bannerOwner.activeSkillName}` : ''}|${p1SkillSig}|${p2SkillSig}`;
 
-        if (hudSig !== lastHudSig || world.winner) {
+        if (hudSig !== lastHudSig || world.winner || forceHudSyncRef.current) {
           lastHudSig = hudSig;
-          setHud({
-            playerHp: p.hp,
-            playerDisplayHp: p.displayHp,
-            playerMaxHp: p.maxHp,
-            playerEnergy: p.energy,
-            playerMaxEnergy: p.maxEnergy,
-            playerShielded: p.shieldTimer > 0,
-            enemyHp: e.hp,
-            enemyDisplayHp: e.displayHp,
-            enemyMaxHp: e.maxHp,
-            enemyEnergy: e.energy,
-            enemyMaxEnergy: e.maxEnergy,
-            enemyShielded: e.shieldTimer > 0,
-            dodgeCooldown: p.dodgeCooldown,
-            dodgeCooldownMax: p.dodgeCooldownMax,
-            p2DodgeCooldown: e.dodgeCooldown,
-            p2DodgeCooldownMax: e.dodgeCooldownMax,
-            attackCooldown: p.attackCooldown,
-            attackCooldownMax: p.attackCooldownMax,
-            skills: p.skills.map((s) => ({...s})),
-            p2Skills: e.skills.map((s) => ({...s})),
-            activeSkillName: bannerOwner.activeSkillName,
-            activeSkillBannerTimer: bannerOwner.activeSkillBannerTimer,
-            activeSkillBannerColor: bannerOwner.activeSkillBannerColor,
-            activeSkillOwnerLabel: bannerOwnerLabel,
-            combo: p.comboCount,
-            comboChainLabel: p.comboChainLabel,
-            p2Combo: e.comboCount,
-            damageDealt: world.stats.damageDealt,
-            p2DamageDealt: world.stats.p2DamageDealt,
-            elapsedSec: world.elapsedTime,
-          });
+          forceHudSyncRef.current = false;
+          setHud(buildHudFromWorld(world));
         }
 
         fpsFrames += 1;
@@ -740,8 +1230,10 @@ export function ArenaScreen({
     rafId = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener('resize', updateCanvasSize);
     };
-  }, [settings.quality, tier, mapId]);
+  }, [settings.quality, tier, mapId, setShopVisible]);
 
   const maxJoyRadius = 40;
 
@@ -788,7 +1280,22 @@ export function ArenaScreen({
 
   const handlePauseToggle = () => {
     soundEngine.playClick();
+    if (isOnlineMode) {
+      if (phase === 'FIGHTING') {
+        const nextOpen = !onlineMenuOpenRef.current;
+        onlineMenuOpenRef.current = nextOpen;
+        setOnlineMenuOpen(nextOpen);
+        if (nextOpen) {
+          setShopVisible(false);
+          inputManagerRef.current?.clearAll();
+        } else {
+          blurActiveControl();
+        }
+      }
+      return;
+    }
     if (phase === 'FIGHTING') {
+      setShopVisible(false);
       inputManagerRef.current?.clearAll();
       phaseRef.current = 'PAUSED';
       setPhase('PAUSED');
@@ -801,103 +1308,261 @@ export function ArenaScreen({
     }
   };
 
-  const dodgeReady = hud.dodgeCooldown <= 0;
-  const p2DodgeReady = hud.p2DodgeCooldown <= 0;
   const isDesktop = layout === 'desktop';
-  const playerHpPct = Math.max(0, (hud.playerHp / hud.playerMaxHp) * 100);
-  const playerTrailPct = Math.max(
-    playerHpPct,
-    Math.min(100, (hud.playerDisplayHp / hud.playerMaxHp) * 100)
-  );
-  const playerLowHp = playerHpPct > 0 && playerHpPct <= 25;
-  const enemyHpPct = Math.max(0, (hud.enemyHp / hud.enemyMaxHp) * 100);
-  const enemyTrailPct = Math.max(
-    enemyHpPct,
-    Math.min(100, (hud.enemyDisplayHp / hud.enemyMaxHp) * 100)
-  );
-  const enemyLowHp = enemyHpPct > 0 && enemyHpPct <= 25;
-
   const p1SkillDefs = getRoosterSkills(playerRooster.id);
   const p2SkillDefs = getRoosterSkills(enemyRooster.id);
+  const playerHpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
+  const playerTrailPct = Math.max(
+    0,
+    Math.min(100, (hud.playerDisplayHp / Math.max(1, hud.playerMaxHp)) * 100)
+  );
+  const enemyHpPct = Math.max(0, Math.min(100, (hud.enemyHp / Math.max(1, hud.enemyMaxHp)) * 100));
+  const enemyTrailPct = Math.max(
+    0,
+    Math.min(100, (hud.enemyDisplayHp / Math.max(1, hud.enemyMaxHp)) * 100)
+  );
+  const playerLowHp = playerHpPct <= 25 && hud.playerHp > 0;
+  const enemyLowHp = enemyHpPct <= 25 && hud.enemyHp > 0;
 
-  const p1Label = isLocal2P ? `${playerRooster.name} (P1)` : `${playerRooster.name} (BẠN)`;
+  const mySkills = isOnlineMode && localRole === 'enemy' ? hud.p2Skills : hud.skills;
+  const myEnergy = isOnlineMode && localRole === 'enemy' ? hud.enemyEnergy : hud.playerEnergy;
+  const myLevel = isOnlineMode && localRole === 'enemy' ? hud.enemyLevel : hud.playerLevel;
+  const mySkillPoints =
+    isOnlineMode && localRole === 'enemy' ? hud.enemySkillPoints : hud.playerSkillPoints;
+  const myNormalStep =
+    isOnlineMode && localRole === 'enemy' ? hud.enemyNormalStep : hud.playerNormalStep;
+  const myDodgeCooldown =
+    isOnlineMode && localRole === 'enemy' ? hud.p2DodgeCooldown : hud.dodgeCooldown;
+  const mySkillDefs = isOnlineMode && localRole === 'enemy' ? p2SkillDefs : p1SkillDefs;
+  const dodgeReady = myDodgeCooldown <= 0;
+
+  const p1Label = isLocal2P
+    ? `${playerRooster.name} (P1)`
+    : isOnlineMode
+      ? `${onlinePlayerName || playerRooster.name}${localRole === 'player' ? ' (BẠN)' : ''}`
+      : `${playerRooster.name} (BẠN)`;
   const p2Label = isLocal2P
     ? `${enemyRooster.name} (P2)`
-    : `${enemyRooster.name} (AI · ${diffDef.englishName})`;
+    : isOnlineMode
+      ? `${onlineEnemyName || enemyRooster.name}${localRole === 'enemy' ? ' (BẠN)' : ''}`
+      : `${enemyRooster.name} (AI · ${diffDef.englishName})`;
 
   return (
     <div
-      className="relative flex flex-col w-full h-full no-touch-scroll overflow-hidden select-none"
+      ref={containerRef}
+      className="relative w-full h-full no-touch-scroll overflow-hidden select-none"
       style={{backgroundColor: activeMap.outerBg}}
     >
-      {/* ===================== TOP HUD ===================== */}
+      {/* ===================== FULL-SCREEN ARENA CANVAS ===================== */}
+      <canvas
+        ref={canvasRef}
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse' && e.button === 0 && phaseRef.current === 'FIGHTING') {
+            soundEngine.unlock();
+            inputManagerRef.current?.setMouseAttackHeld(true);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerType === 'mouse') {
+            inputManagerRef.current?.setMouseAttackHeld(false);
+          }
+        }}
+        onPointerCancel={() => {
+          inputManagerRef.current?.setMouseAttackHeld(false);
+          inputManagerRef.current?.setMobileAttackHeld(false);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') {
+            inputManagerRef.current?.setMouseAttackHeld(false);
+          }
+        }}
+        className="absolute inset-0 w-full h-full block"
+      />
+
+      {/* ===================== FLOATING TOP HUD ===================== */}
       {isDesktop ? (
-        <header className="relative z-20 px-6 pt-3 pb-2 bg-gradient-to-b from-stone-950/90 via-stone-950/65 to-transparent">
-          <div className="max-w-6xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-6">
-            {/* Top-Left: P1 Rooster & HP/Energy */}
-            <div
-              className={`flex items-center gap-3 bg-stone-950/80 border-2 rounded-2xl px-3.5 py-2 shadow-lg transition-colors ${
-                playerLowHp ? 'border-rose-500 ring-2 ring-rose-500/40 animate-pulse' : 'border-emerald-700/70'
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-amber-100 border-2 border-emerald-400 flex items-center justify-center shrink-0">
-                <RoosterPreview rooster={playerRooster} size={42} animate={false} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between text-xs font-extrabold text-amber-100 mb-1">
-                  <span className="truncate flex items-center gap-1.5">
-                    <span>{p1Label}</span>
-                    {hud.playerShielded && (
-                      <span className="text-[10px] text-sky-300 font-extrabold">KHIÊN</span>
-                    )}
-                    {playerLowHp && (
-                      <span className="text-[10px] text-rose-400 font-extrabold">NGUY HIỂM</span>
-                    )}
-                  </span>
-                  <span className={`tabular-nums ${playerLowHp ? 'text-rose-400' : 'text-emerald-300'}`}>
-                    {hud.playerHp}/{hud.playerMaxHp} HP
-                  </span>
-                </div>
-                <div className="relative h-3.5 bg-stone-900 rounded-full border border-stone-700 overflow-hidden">
-                  <div
-                    className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-150"
-                    style={{width: `${playerTrailPct}%`}}
-                  />
-                  <div
-                    className={`relative h-full transition-[width] duration-100 ${
-                      playerLowHp
-                        ? 'bg-gradient-to-r from-rose-600 to-red-400'
-                        : 'bg-gradient-to-r from-emerald-500 to-lime-400'
-                    }`}
-                    style={{width: `${playerHpPct}%`}}
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-20 px-4 pt-2.5 pb-2 bg-gradient-to-b from-stone-950/85 via-stone-950/35 to-transparent">
+          <div className="max-w-[1440px] mx-auto grid grid-cols-[1fr_auto_1fr] items-start gap-4">
+            {/* Top-Left: P1 HP/NL, Gold & 6-Slot Inventory Strip */}
+            <div className="pointer-events-auto flex flex-col gap-1.5 max-w-md">
+              <div
+                className={`flex items-center gap-3 bg-stone-950/85 backdrop-blur-xs border-2 rounded-2xl px-3.5 py-2 shadow-lg transition-colors ${
+                  playerLowHp
+                    ? 'border-rose-500 ring-2 ring-rose-500/40 animate-pulse'
+                    : 'border-emerald-700/75'
+                }`}
+              >
+                <div className="w-11 h-11 rounded-xl bg-amber-100 border-2 border-emerald-400 flex items-center justify-center shrink-0">
+                  <RoosterPreview
+                    rooster={playerRooster}
+                    skinId={playerSkinId}
+                    size={38}
+                    animate={false}
                   />
                 </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <div className="flex-1 h-2 bg-stone-900 rounded-full overflow-hidden">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-amber-100 mb-1">
+                    <span className="truncate flex items-center gap-1.5">
+                      <span>{p1Label}</span>
+                      {hud.playerShielded && (
+                        <span className="text-[10px] text-sky-300 font-extrabold">KHIÊN</span>
+                      )}
+                      {playerLowHp && (
+                        <span className="text-[10px] text-rose-400 font-extrabold">NGUY HIỂM</span>
+                      )}
+                    </span>
+                    <span
+                      className={`tabular-nums ${playerLowHp ? 'text-rose-400' : 'text-emerald-300'}`}
+                    >
+                      {hud.playerHp}/{hud.playerMaxHp} HP
+                    </span>
+                  </div>
+                  <div className="relative h-3 bg-stone-900 rounded-full border border-stone-700 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-sky-400 to-amber-300 transition-[width] duration-100"
-                      style={{width: `${Math.max(0, (hud.playerEnergy / hud.playerMaxEnergy) * 100)}%`}}
+                      className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-150"
+                      style={{width: `${playerTrailPct}%`}}
+                    />
+                    <div
+                      className={`relative h-full transition-[width] duration-100 ${
+                        playerLowHp
+                          ? 'bg-gradient-to-r from-rose-600 to-red-400'
+                          : 'bg-gradient-to-r from-emerald-500 to-lime-400'
+                      }`}
+                      style={{width: `${playerHpPct}%`}}
                     />
                   </div>
-                  <span className="text-[10px] font-extrabold text-sky-200 tabular-nums">
-                    {Math.floor(hud.playerEnergy)}/{hud.playerMaxEnergy} NL
-                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <div className="flex-1 h-1.5 bg-stone-900 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-sky-400 to-amber-300 transition-[width] duration-100"
+                        style={{
+                          width: `${Math.max(0, (hud.playerEnergy / hud.playerMaxEnergy) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="text-[10px] font-extrabold text-sky-200 tabular-nums">
+                      {Math.floor(hud.playerEnergy)}/{hud.playerMaxEnergy} NL
+                    </span>
+                  </div>
                 </div>
+              </div>
+
+              {/* P1 Level, EXP, Gold & 6 Equipped Slots */}
+              <div className="flex items-center gap-2 px-2 flex-wrap">
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-stone-950/90 border border-emerald-400/60 text-emerald-300 text-[11px] font-black tabular-nums">
+                  <span>Lv.{hud.playerLevel}</span>
+                  <div className="w-12 h-1.5 bg-stone-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-amber-300 transition-[width] duration-150"
+                      style={{
+                        width: `${
+                          hud.playerExpToNext > 0
+                            ? Math.min(100, (hud.playerExp / hud.playerExpToNext) * 100)
+                            : 100
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                {hud.playerSkillPoints > 0 && (
+                  <span className="px-2 py-0.5 rounded-xl bg-amber-400 text-stone-950 text-[10px] font-black animate-pulse whitespace-nowrap">
+                    +{hud.playerSkillPoints} Điểm KN
+                  </span>
+                )}
+                {hud.playerCounterReady && (
+                  <span className="px-2 py-0.5 rounded-xl bg-yellow-300 text-stone-950 text-[10px] font-black whitespace-nowrap">
+                    PHẢN CÔNG!
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => (!isOnlineMode || localRole === 'player') && openShopFor('player')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-xl bg-stone-950/85 border border-amber-400/60 text-amber-300 text-xs font-black tabular-nums ${
+                    !isOnlineMode || localRole === 'player'
+                      ? 'hover:bg-stone-900 transition cursor-pointer'
+                      : 'cursor-default opacity-90'
+                  }`}
+                  title="Mở Cửa Hàng Trang Bị (B)"
+                >
+                  <Coins className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{hud.playerGold}G</span>
+                </button>
+                <div className="flex items-center gap-1 bg-stone-950/80 border border-white/10 rounded-xl px-1.5 py-1">
+                  {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                    const entry = hud.playerInventory[idx];
+                    const def = entry ? EQUIPMENT_MAP[entry.itemId] : null;
+                    const canOpen = !isOnlineMode || localRole === 'player';
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => canOpen && openShopFor('player')}
+                        title={def ? def.name : 'Ô trang bị trống'}
+                        className={`w-6 h-6 rounded-lg border flex items-center justify-center ${
+                          def
+                            ? 'bg-slate-800 border-amber-400/50'
+                            : 'bg-slate-900/70 border-white/10'
+                        } ${canOpen ? 'cursor-pointer' : 'cursor-default'}`}
+                      >
+                        {def ? (
+                          <EquipmentIcon iconId={def.id} className="w-4.5 h-4.5" />
+                        ) : (
+                          <span className="text-[8px] text-slate-600">{idx + 1}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {hud.combo >= 2 && (
+                  <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-stone-950 font-display text-xs font-black shadow">
+                    COMBO x{hud.combo}
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Top-Center: Match Clock, Mode & Pause */}
-            <div className="flex items-center gap-3 bg-stone-950/85 border-2 border-amber-400/70 rounded-2xl px-4 py-2 shadow-lg">
-              <div className="text-center min-w-[116px]">
-                <div className="text-[10px] font-extrabold tracking-wider text-amber-300 uppercase">
+            {/* Top-Center: Clock, Shop (B), Pause (ESC) */}
+            <div className="pointer-events-auto flex items-center gap-2.5 bg-stone-950/90 backdrop-blur-xs border-2 border-amber-400/70 rounded-2xl px-3.5 py-2 shadow-xl">
+              <button
+                type="button"
+                onClick={toggleShop}
+                aria-label="Mở Shop Trang Bị (B)"
+                className="px-3 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-stone-950 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center gap-1.5 font-display text-xs font-black active:translate-y-0.5 cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>SHOP (B)</span>
+              </button>
+
+              <div className="text-center min-w-[116px] px-1">
+                <div className="text-[10px] font-extrabold tracking-wider text-amber-300 uppercase leading-none">
                   {activeMap.englishName}
                 </div>
-                <div className="font-display text-2xl font-extrabold text-white tabular-nums leading-none flex items-center justify-center gap-1.5 mt-0.5">
-                  <Clock className="w-4 h-4 text-amber-400" />
+                <div className="font-display text-xl font-extrabold text-white tabular-nums leading-none flex items-center justify-center gap-1 mt-1">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
                   <span>{formatClock(hud.elapsedSec)}</span>
                 </div>
-                <div className="text-[10px] font-bold text-stone-300 mt-0.5">
-                  {isLocal2P ? 'ĐẤU 2 NGƯỜI' : `AI · ${diffDef.name.toUpperCase()}`}
+                <div className="text-[9px] font-bold text-stone-300 mt-0.5 leading-none flex items-center justify-center gap-1.5 whitespace-nowrap">
+                  <span>
+                    {isLocal2P
+                      ? 'ĐẤU 2 NGƯỜI'
+                      : isOnlineMode
+                        ? 'ONLINE PvP'
+                        : `AI · ${diffDef.name.toUpperCase()}`}
+                  </span>
+                  <span className="text-stone-500">·</span>
+                  <span className={hud.bossActive ? 'text-rose-400 font-black' : 'text-amber-200/80'}>
+                    {hud.bossActive ? 'BOSS SẴN SÀNG' : `Boss ${hud.bossRespawnSec}s`}
+                  </span>
+                  {isOnlineMode && (
+                    <>
+                      <span className="text-stone-500">·</span>
+                      <span className="inline-flex items-center gap-0.5 text-emerald-300 tabular-nums">
+                        <Wifi className="w-2.5 h-2.5" />
+                        {pingMs}ms
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -905,72 +1570,145 @@ export function ArenaScreen({
                 type="button"
                 onClick={handlePauseToggle}
                 aria-label="Tạm dừng (ESC)"
-                className="px-3 py-2 rounded-xl bg-amber-400 text-stone-950 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center gap-1.5 font-display text-xs font-extrabold hover:bg-amber-300 active:translate-y-0.5"
+                className="px-3 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center gap-1.5 font-display text-xs font-extrabold active:translate-y-0.5 cursor-pointer"
               >
                 <Pause className="w-4 h-4 fill-current" />
                 <span>ESC</span>
               </button>
             </div>
 
-            {/* Top-Right: P2 / AI & HP/Energy */}
-            <div
-              className={`flex items-center gap-3 bg-stone-950/80 border-2 rounded-2xl px-3.5 py-2 shadow-lg transition-colors ${
-                enemyLowHp && isLocal2P ? 'border-rose-500 ring-2 ring-rose-500/40 animate-pulse' : 'border-rose-800/70'
-              }`}
-            >
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between text-xs font-extrabold text-amber-100 mb-1">
-                  <span className="tabular-nums text-rose-300">
-                    {hud.enemyHp}/{hud.enemyMaxHp} HP
-                  </span>
-                  <span className="truncate text-right flex items-center gap-1.5 justify-end">
-                    {hud.enemyShielded && (
-                      <span className="text-[10px] text-sky-300 font-extrabold">KHIÊN</span>
-                    )}
-                    <span>{p2Label}</span>
-                  </span>
-                </div>
-                <div className="relative h-3.5 bg-stone-900 rounded-full border border-stone-700 overflow-hidden">
-                  <div
-                    className="absolute inset-y-0 right-0 bg-amber-200/80 transition-[width] duration-150"
-                    style={{width: `${enemyTrailPct}%`}}
-                  />
-                  <div
-                    className="relative h-full bg-gradient-to-r from-rose-500 to-orange-400 ml-auto transition-[width] duration-100"
-                    style={{width: `${enemyHpPct}%`}}
-                  />
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="text-[10px] font-extrabold text-purple-200 tabular-nums">
-                    {Math.floor(hud.enemyEnergy)}/{hud.enemyMaxEnergy} NL
-                  </span>
-                  <div className="flex-1 h-2 bg-stone-900 rounded-full overflow-hidden">
+            {/* Top-Right: P2 / AI HP/NL, Gold & 6-Slot Inventory Strip */}
+            <div className="pointer-events-auto flex flex-col items-end gap-1.5 max-w-md ml-auto w-full">
+              <div
+                className={`w-full flex items-center gap-3 bg-stone-950/85 backdrop-blur-xs border-2 rounded-2xl px-3.5 py-2 shadow-lg transition-colors ${
+                  enemyLowHp && isLocal2P
+                    ? 'border-rose-500 ring-2 ring-rose-500/40 animate-pulse'
+                    : 'border-rose-800/75'
+                }`}
+              >
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-amber-100 mb-1">
+                    <span className="tabular-nums text-rose-300">
+                      {hud.enemyHp}/{hud.enemyMaxHp} HP
+                    </span>
+                    <span className="truncate text-right flex items-center gap-1.5 justify-end">
+                      {hud.enemyShielded && (
+                        <span className="text-[10px] text-sky-300 font-extrabold">KHIÊN</span>
+                      )}
+                      <span>{p2Label}</span>
+                    </span>
+                  </div>
+                  <div className="relative h-3 bg-stone-900 rounded-full border border-stone-700 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-purple-400 to-pink-400 ml-auto transition-[width] duration-100"
-                      style={{width: `${Math.max(0, (hud.enemyEnergy / hud.enemyMaxEnergy) * 100)}%`}}
+                      className="absolute inset-y-0 right-0 bg-amber-200/80 transition-[width] duration-150"
+                      style={{width: `${enemyTrailPct}%`}}
+                    />
+                    <div
+                      className="relative h-full bg-gradient-to-r from-rose-500 to-orange-400 ml-auto transition-[width] duration-100"
+                      style={{width: `${enemyHpPct}%`}}
                     />
                   </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="text-[10px] font-extrabold text-purple-200 tabular-nums">
+                      {Math.floor(hud.enemyEnergy)}/{hud.enemyMaxEnergy} NL
+                    </span>
+                    <div className="flex-1 h-1.5 bg-stone-900 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-purple-400 to-pink-400 ml-auto transition-[width] duration-100"
+                        style={{
+                          width: `${Math.max(0, (hud.enemyEnergy / hud.enemyMaxEnergy) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-rose-100 border-2 border-rose-400 flex items-center justify-center shrink-0">
+                  <RoosterPreview
+                    rooster={enemyRooster}
+                    skinId={enemySkinId}
+                    size={38}
+                    animate={false}
+                  />
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-xl bg-rose-100 border-2 border-rose-400 flex items-center justify-center shrink-0">
-                <RoosterPreview rooster={enemyRooster} size={42} animate={false} />
+
+              {/* P2 / AI Level, Gold + Equipped Slots */}
+              <div className="flex items-center gap-2 px-2 flex-wrap justify-end">
+                {hud.p2Combo >= 2 && (
+                  <span className="px-2 py-0.5 rounded-lg bg-rose-500 text-white font-display text-xs font-black shadow">
+                    COMBO x{hud.p2Combo}
+                  </span>
+                )}
+                {(isLocal2P || (isOnlineMode && localRole === 'enemy')) && hud.enemySkillPoints > 0 && (
+                  <span className="px-2 py-0.5 rounded-xl bg-amber-400 text-stone-950 text-[10px] font-black animate-pulse whitespace-nowrap">
+                    +{hud.enemySkillPoints} KN
+                  </span>
+                )}
+                <div className="flex items-center gap-1 bg-stone-950/80 border border-white/10 rounded-xl px-1.5 py-1">
+                  {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                    const entry = hud.enemyInventory[idx];
+                    const def = entry ? EQUIPMENT_MAP[entry.itemId] : null;
+                    const canOpenP2 = isLocal2P || (isOnlineMode && localRole === 'enemy');
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => canOpenP2 && openShopFor('enemy')}
+                        title={def ? def.name : 'Ô trang bị trống'}
+                        className={`w-6 h-6 rounded-lg border flex items-center justify-center ${
+                          def
+                            ? 'bg-slate-800 border-rose-400/50'
+                            : 'bg-slate-900/70 border-white/10'
+                        } ${canOpenP2 ? 'cursor-pointer' : 'cursor-default'}`}
+                      >
+                        {def ? (
+                          <EquipmentIcon iconId={def.id} className="w-4.5 h-4.5" />
+                        ) : (
+                          <span className="text-[8px] text-slate-600">{idx + 1}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="px-2 py-1 rounded-xl bg-stone-950/90 border border-rose-400/50 text-rose-200 text-[11px] font-black tabular-nums">
+                  Lv.{hud.enemyLevel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    (isLocal2P || (isOnlineMode && localRole === 'enemy')) && openShopFor('enemy')
+                  }
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-xl bg-stone-950/85 border border-rose-400/40 text-amber-200 text-xs font-black tabular-nums ${
+                    isLocal2P || (isOnlineMode && localRole === 'enemy')
+                      ? 'cursor-pointer hover:bg-stone-900'
+                      : 'cursor-default'
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{hud.enemyGold}G</span>
+                </button>
               </div>
             </div>
           </div>
         </header>
       ) : (
-        /* Mobile Compact Header */
-        <header className="relative z-20 px-3 pt-safe pb-1.5 bg-gradient-to-b from-stone-950/85 via-stone-950/60 to-transparent">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex-1 min-w-0">
+        /* Mobile Compact Floating Header */
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-20 px-2.5 pt-safe pb-1.5 bg-gradient-to-b from-stone-950/85 via-stone-950/45 to-transparent">
+          <div className="flex items-start justify-between gap-2">
+            {/* Mobile P1 */}
+            <div className="pointer-events-auto flex-1 min-w-0">
               <div className="flex items-center justify-between text-[11px] font-bold text-amber-100 mb-0.5">
-                <span className="truncate">{isLocal2P ? `P1 · ${playerRooster.name}` : playerRooster.name}</span>
-                <span className={`tabular-nums ${playerLowHp ? 'text-rose-400 animate-pulse' : 'text-emerald-300'}`}>
+                <span className="truncate">
+                  {isLocal2P ? `P1 · ${playerRooster.name}` : playerRooster.name}
+                </span>
+                <span
+                  className={`tabular-nums ${playerLowHp ? 'text-rose-400 animate-pulse' : 'text-emerald-300'}`}
+                >
                   {hud.playerHp}/{hud.playerMaxHp}
                 </span>
               </div>
               <div
-                className={`relative h-3 bg-stone-900/90 rounded-full border overflow-hidden ${
+                className={`relative h-2.5 bg-stone-900/90 rounded-full border overflow-hidden ${
                   playerLowHp ? 'border-rose-500 ring-1 ring-rose-500/60' : 'border-stone-700'
                 }`}
               >
@@ -987,43 +1725,68 @@ export function ArenaScreen({
                   style={{width: `${playerHpPct}%`}}
                 />
               </div>
-              <div className="mt-1 flex items-center gap-1.5">
-                <div className="flex-1 h-1.5 bg-stone-900/80 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-sky-400 to-amber-300 transition-[width] duration-100"
-                    style={{width: `${Math.max(0, (hud.playerEnergy / hud.playerMaxEnergy) * 100)}%`}}
-                  />
+              <div className="mt-1 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-black text-amber-300 tabular-nums">
+                  <span className="text-emerald-300">Lv.{hud.playerLevel}</span>
+                  {hud.playerSkillPoints > 0 && (
+                    <span className="px-1 py-0.2 rounded bg-amber-400 text-stone-950 text-[9px]">
+                      +{hud.playerSkillPoints}
+                    </span>
+                  )}
+                  <span className="flex items-center gap-0.5">
+                    <Coins className="w-3 h-3" />
+                    {hud.playerGold}G
+                  </span>
                 </div>
-                <span className="text-[9px] font-extrabold text-sky-200 tabular-nums">
-                  {Math.floor(hud.playerEnergy)}/{hud.playerMaxEnergy}
-                </span>
+                <div className="flex items-center gap-0.5">
+                  {hud.playerInventory.slice(0, 6).map((entry, idx) => (
+                    <div
+                      key={idx}
+                      className="w-4 h-4 rounded bg-slate-900/90 border border-amber-400/50 flex items-center justify-center"
+                    >
+                      <EquipmentIcon iconId={entry.itemId} className="w-3 h-3" />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-col items-center shrink-0 px-1">
+            {/* Mobile Center Shop + Pause + Clock */}
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleShop}
+                aria-label="Mở Shop"
+                className="px-2.5 h-9 rounded-xl bg-amber-400 text-stone-950 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center gap-1 font-display text-[11px] font-black active:translate-y-0.5"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>SHOP</span>
+              </button>
               <button
                 type="button"
                 onClick={handlePauseToggle}
                 aria-label="Tạm dừng"
-                className="w-10 h-10 rounded-xl bg-amber-400 text-stone-900 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 transition-transform"
+                className="w-9 h-9 rounded-xl bg-stone-800 text-amber-200 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5"
               >
-                <Pause className="w-5 h-5 fill-current" />
+                <Pause className="w-4 h-4 fill-current" />
               </button>
-              <span className="text-[10px] font-extrabold text-amber-200 tabular-nums mt-0.5">
-                {formatClock(hud.elapsedSec)}
-              </span>
             </div>
 
-            <div className="flex-1 min-w-0">
+            {/* Mobile P2 / AI */}
+            <div className="pointer-events-auto flex-1 min-w-0">
               <div className="flex items-center justify-between text-[11px] font-bold text-amber-100 mb-0.5">
                 <span className="tabular-nums text-rose-300">
                   {hud.enemyHp}/{hud.enemyMaxHp}
                 </span>
                 <span className="truncate text-right">
-                  {isLocal2P ? `P2 · ${enemyRooster.name}` : `${enemyRooster.name} (AI)`}
+                  {isLocal2P
+                    ? `P2 · ${enemyRooster.name}`
+                    : isOnlineMode
+                      ? enemyRooster.name
+                      : `${enemyRooster.name} (AI)`}
                 </span>
               </div>
-              <div className="relative h-3 bg-stone-900/90 rounded-full border border-stone-700 overflow-hidden">
+              <div className="relative h-2.5 bg-stone-900/90 rounded-full border border-stone-700 overflow-hidden">
                 <div
                   className="absolute inset-y-0 right-0 bg-amber-200/80 transition-[width] duration-150"
                   style={{width: `${enemyTrailPct}%`}}
@@ -1033,192 +1796,119 @@ export function ArenaScreen({
                   style={{width: `${enemyHpPct}%`}}
                 />
               </div>
-              <div className="mt-1 h-1.5 bg-stone-900/80 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-purple-400 to-pink-400 ml-auto transition-[width] duration-100"
-                  style={{width: `${Math.max(0, (hud.enemyEnergy / hud.enemyMaxEnergy) * 100)}%`}}
-                />
+              <div className="mt-1 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-0.5">
+                  {hud.enemyInventory.slice(0, 6).map((entry, idx) => (
+                    <div
+                      key={idx}
+                      className="w-4 h-4 rounded bg-slate-900/90 border border-rose-400/50 flex items-center justify-center"
+                    >
+                      <EquipmentIcon iconId={entry.itemId} className="w-3 h-3" />
+                    </div>
+                  ))}
+                </div>
+                <span className="text-[10px] font-bold text-amber-200/90 tabular-nums">
+                  Lv.{hud.enemyLevel} · {formatClock(hud.elapsedSec)}
+                  {isOnlineMode ? ` · ${pingMs}ms` : ''}
+                </span>
               </div>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between mt-0.5 text-[11px] font-semibold text-amber-200/90">
-            <span>
-              {activeMap.name} · {isLocal2P ? 'Đấu 2 Người' : `AI ${diffDef.name}`}
-            </span>
-            {hud.combo >= 2 && (
-              <span className="font-display text-sm font-extrabold text-amber-300 drop-shadow">
-                COMBO x{hud.combo}!
-              </span>
-            )}
           </div>
         </header>
       )}
 
-      {/* ===================== MAIN ARENA VIEWPORT ===================== */}
-      <div className="relative flex-1 flex items-center justify-center min-h-0 px-2">
-        {/* Desktop Left Panel (P1 Stats & Controls) */}
-        {isDesktop && (
-          <div className="hidden lg:flex flex-col gap-3 w-48 mr-3 shrink-0">
-            <div className="rounded-2xl bg-stone-950/75 border-2 border-emerald-700/60 p-3.5 text-amber-100 shadow-lg">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-                {isLocal2P ? 'Player 1 · Sát Thương' : 'Tổng Sát Thương'}
-              </div>
-              <div className="font-display text-2xl font-extrabold text-amber-300 tabular-nums mt-0.5">
-                {hud.damageDealt}
-              </div>
-              {hud.combo >= 2 ? (
-                <div className="mt-2 pt-2 border-t border-stone-800">
-                  <div className="font-display text-xl font-extrabold text-amber-300">
-                    COMBO x{hud.combo}
-                  </div>
-                  {hud.comboChainLabel && (
-                    <div className="text-[11px] font-bold text-amber-200 mt-0.5">
-                      {hud.comboChainLabel}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-2 pt-2 border-t border-stone-800 text-[11px] text-stone-400">
-                  Nối chiêu J → K hoặc Né → L để kích hoạt Combo!
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl bg-stone-950/70 border border-stone-800 p-3 text-[11px] text-stone-300 space-y-1">
-              <div className="font-extrabold text-emerald-300">
-                {isLocal2P ? 'Điều Khiển Player 1' : 'Phím Điều Khiển PC'}
-              </div>
-              <div className="flex justify-between">
-                <span>Di chuyển</span>
-                <span className="font-extrabold text-white">W A S D</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Né đòn</span>
-                <span className="font-extrabold text-white">Space</span>
-              </div>
-              <div className="flex justify-between">
-                <span>6 Kỹ năng</span>
-                <span className="font-extrabold text-white">J K L U I O</span>
-              </div>
-            </div>
+      {/* ===================== DISCONNECT RECONNECT BANNER ===================== */}
+      {phase === 'FIGHTING' && disconnectNotice && (
+        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-30">
+          <div className="px-4 py-1.5 rounded-full bg-rose-950/95 border-2 border-rose-400 text-rose-100 text-xs font-extrabold shadow-xl animate-pulse whitespace-nowrap">
+            {disconnectNotice}
           </div>
-        )}
+        </div>
+      )}
 
-        <canvas
-          ref={canvasRef}
-          className="max-w-full max-h-full w-auto h-auto aspect-[720/820] rounded-2xl shadow-2xl border-2 border-stone-900/50"
-        />
-
-        {/* Desktop Right Panel for Local 2P (P2 Stats & Numpad Legend) */}
-        {isDesktop && isLocal2P && (
-          <div className="hidden lg:flex flex-col gap-3 w-48 ml-3 shrink-0">
-            <div className="rounded-2xl bg-stone-950/75 border-2 border-rose-700/60 p-3.5 text-amber-100 shadow-lg">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-300">
-                Player 2 · Sát Thương
-              </div>
-              <div className="font-display text-2xl font-extrabold text-rose-300 tabular-nums mt-0.5">
-                {hud.p2DamageDealt}
-              </div>
-              {hud.p2Combo >= 2 ? (
-                <div className="mt-2 pt-2 border-t border-stone-800 font-display text-xl font-extrabold text-rose-300">
-                  COMBO x{hud.p2Combo}
-                </div>
-              ) : (
-                <div className="mt-2 pt-2 border-t border-stone-800 text-[11px] text-stone-400">
-                  Phối hợp Num 1–6 linh hoạt để áp đảo đối thủ!
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl bg-stone-950/70 border border-stone-800 p-3 text-[11px] text-stone-300 space-y-1">
-              <div className="font-extrabold text-rose-300">Điều Khiển Player 2</div>
-              <div className="flex justify-between">
-                <span>Di chuyển</span>
-                <span className="font-extrabold text-white">↑ ↓ ← →</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Né đòn</span>
-                <span className="font-extrabold text-white">Num0 / R-Shift</span>
-              </div>
-              <div className="flex justify-between">
-                <span>6 Kỹ năng</span>
-                <span className="font-extrabold text-white">Numpad 1–6</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Skill Cast Callout Banner */}
-        {phase === 'FIGHTING' && hud.activeSkillBannerTimer > 0 && hud.activeSkillName && (
-          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-25">
-            <div
-              className="px-4 py-1 rounded-full bg-stone-950/90 border-2 text-xs sm:text-sm font-display font-extrabold tracking-wide shadow-lg whitespace-nowrap"
-              style={{
-                borderColor: hud.activeSkillBannerColor,
-                color: hud.activeSkillBannerColor,
-              }}
-            >
-              {hud.activeSkillOwnerLabel ? `${hud.activeSkillOwnerLabel}: ` : ''}
-              {hud.activeSkillName.toUpperCase()}!
-            </div>
-          </div>
-        )}
-
-        {settings.showPerformanceHud && (
+      {/* ===================== FLOATING SKILL / PURCHASE CALLOUTS ===================== */}
+      {phase === 'FIGHTING' && hud.activeSkillBannerTimer > 0 && hud.activeSkillName && (
+        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-25">
           <div
-            aria-label="Debug Performance HUD"
-            className="absolute top-2 left-3 z-30 pointer-events-none rounded-xl bg-stone-950/85 border border-emerald-500/60 px-3 py-2 text-[10px] font-mono text-emerald-300 shadow-lg space-y-0.5 tabular-nums"
+            className="px-4 py-1 rounded-full bg-stone-950/90 border-2 text-xs sm:text-sm font-display font-extrabold tracking-wide shadow-lg whitespace-nowrap"
+            style={{
+              borderColor: hud.activeSkillBannerColor,
+              color: hud.activeSkillBannerColor,
+            }}
           >
-            <div className="flex items-center gap-1.5 font-bold text-amber-300 tracking-wider">
-              <Activity className="w-3 h-3" />
-              <span>DEBUG PERFORMANCE</span>
-            </div>
-            <div>
-              FPS: {perfMetrics.currentFps} · Avg: {perfMetrics.avgFps}
-            </div>
-            <div>Frame Time: {perfMetrics.frameTimeMs.toFixed(2)} ms</div>
-            <div>Loop Time: {perfMetrics.loopTimeMs.toFixed(2)} ms</div>
-            <div>Active Particles: {perfMetrics.activeParticles}</div>
-            <div>Active Entities: {perfMetrics.activeEntities}</div>
-            <div>Input Events: {perfMetrics.inputEvents}</div>
+            {hud.activeSkillOwnerLabel ? `${hud.activeSkillOwnerLabel}: ` : ''}
+            {hud.activeSkillName.toUpperCase()}!
           </div>
-        )}
+        </div>
+      )}
 
-        {phase === 'COUNTDOWN' && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="px-8 py-4 rounded-3xl bg-stone-950/80 border-2 border-amber-400 text-center animate-bounce shadow-2xl">
-              <p className="text-xs font-bold text-amber-200 mb-1">
-                {activeMap.englishName} · {playerRooster.name} vs {enemyRooster.name}
-              </p>
-              <div className="font-display text-6xl font-extrabold text-amber-300 drop-shadow-[0_4px_0_#78350f]">
-                {countdownText}
-              </div>
+      {phase === 'FIGHTING' && (hud.playerBannerTimer > 0 || hud.enemyBannerTimer > 0) && (
+        <div className="pointer-events-none absolute top-32 left-1/2 -translate-x-1/2 z-25 flex items-center gap-2">
+          {hud.playerBannerTimer > 0 && hud.playerBannerItem && (
+            <div className="px-3 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/60 text-emerald-200 text-[11px] font-extrabold shadow whitespace-nowrap">
+              {isLocal2P ? 'P1' : 'Bạn'} lên đồ: {hud.playerBannerItem}
+            </div>
+          )}
+          {hud.enemyBannerTimer > 0 && hud.enemyBannerItem && (
+            <div className="px-3 py-1 rounded-full bg-rose-950/90 border border-rose-400/60 text-rose-200 text-[11px] font-extrabold shadow whitespace-nowrap">
+              {isLocal2P ? 'P2' : 'AI'} lên đồ: {hud.enemyBannerItem}
+            </div>
+          )}
+        </div>
+      )}
+
+      {settings.showPerformanceHud && (
+        <div
+          aria-label="Debug Performance HUD"
+          className="absolute top-28 left-3 z-30 pointer-events-none rounded-xl bg-stone-950/85 border border-emerald-500/60 px-3 py-2 text-[10px] font-mono text-emerald-300 shadow-lg space-y-0.5 tabular-nums"
+        >
+          <div className="flex items-center gap-1.5 font-bold text-amber-300 tracking-wider">
+            <Activity className="w-3 h-3" />
+            <span>DEBUG PERFORMANCE</span>
+          </div>
+          <div>
+            FPS: {perfMetrics.currentFps} · Avg: {perfMetrics.avgFps}
+          </div>
+          <div>Frame Time: {perfMetrics.frameTimeMs.toFixed(2)} ms</div>
+          <div>Loop Time: {perfMetrics.loopTimeMs.toFixed(2)} ms</div>
+          <div>Active Particles: {perfMetrics.activeParticles}</div>
+          <div>Active Entities: {perfMetrics.activeEntities}</div>
+          <div>Input Events: {perfMetrics.inputEvents}</div>
+        </div>
+      )}
+
+      {phase === 'COUNTDOWN' && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+          <div className="px-8 py-4 rounded-3xl bg-stone-950/85 border-2 border-amber-400 text-center animate-bounce shadow-2xl">
+            <p className="text-xs font-bold text-amber-200 mb-1">
+              {activeMap.englishName} · {playerRooster.name} vs {enemyRooster.name}
+            </p>
+            <div className="font-display text-6xl font-extrabold text-amber-300 drop-shadow-[0_4px_0_#78350f]">
+              {countdownText}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* ===================== BOTTOM CONTROLS ===================== */}
+      {/* ===================== FLOATING BOTTOM CONTROLS ===================== */}
       {isLocal2P ? (
-        /* LOCAL 2P DUAL 6-SKILL HOTBAR */
-        <footer className="relative z-20 px-3 py-2 bg-gradient-to-t from-stone-950/95 via-stone-950/85 to-transparent">
-          <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-2">
-            {/* P1 6-Skill Hotbar */}
-            <div className="flex items-center justify-center lg:justify-start gap-1.5 flex-wrap bg-stone-950/75 border border-emerald-700/60 rounded-2xl px-2.5 py-1.5">
-              <span className="text-[10px] font-extrabold text-emerald-300 mr-1">P1</span>
+        <footer className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 py-2 bg-gradient-to-t from-stone-950/90 via-stone-950/45 to-transparent">
+          <div className="pointer-events-auto max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-2">
+            {/* P1 Normal Attack + Dodge + 6-Skill Hotbar */}
+            <div className="flex items-center justify-center lg:justify-start gap-1.5 flex-wrap bg-stone-950/80 border border-emerald-700/60 rounded-2xl px-2.5 py-1.5">
+              <span className="text-[10px] font-extrabold text-emerald-300 mr-0.5">
+                P1 (WASD · Chuột Trái)
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
                   inputManagerRef.current?.queuePlayerDodge(1);
                 }}
-                className={`px-2 py-1.5 rounded-xl border border-stone-900 text-[10px] font-extrabold flex items-center gap-1 ${
-                  dodgeReady ? 'bg-sky-400 text-stone-950' : 'bg-stone-800 text-stone-400'
-                }`}
+                className="px-2 py-1.5 rounded-xl border border-stone-900 text-[10px] font-extrabold flex items-center gap-1 bg-sky-400 text-stone-950 cursor-pointer"
               >
                 <Wind className="w-3.5 h-3.5" />
-                <span className="tabular-nums">{dodgeReady ? 'Space' : `${hud.dodgeCooldown.toFixed(1)}s`}</span>
+                <span className="tabular-nums">Space</span>
               </button>
               {hud.skills.map((slot, idx) => {
                 const def = p1SkillDefs[idx];
@@ -1226,67 +1916,108 @@ export function ArenaScreen({
                 const noCharges = slot.chargesRemaining !== null && slot.chargesRemaining <= 0;
                 const lowEnergy = slot.energyCost > 0 && hud.playerEnergy < slot.energyCost;
                 const ready = !onCooldown && !noCharges && !lowEnergy;
+                const canUpgrade = canUpgradeSkillSlot(
+                  {
+                    matchLevel: hud.playerLevel,
+                    skillPoints: hud.playerSkillPoints,
+                    skills: hud.skills,
+                  },
+                  idx
+                );
                 return (
-                  <button
-                    key={`p1_${slot.id}`}
-                    type="button"
-                    title={def?.description || slot.name}
-                    onClick={() => {
-                      soundEngine.unlock();
-                      inputManagerRef.current?.queuePlayerSkill(1, idx);
-                    }}
-                    className={`relative px-2 py-1 rounded-xl border border-stone-900 flex items-center gap-1.5 min-w-[74px] ${
-                      ready ? 'text-stone-950' : 'bg-stone-800 text-stone-400 opacity-75'
-                    }`}
-                    style={ready ? {backgroundColor: slot.accentColor} : undefined}
-                  >
-                    <CharacterSkillIcon iconId={slot.iconId} className="w-3.5 h-3.5 shrink-0" />
-                    <div className="text-left leading-tight min-w-0">
-                      <div className="text-[9px] font-extrabold tabular-nums">
-                        {slot.key} · {onCooldown ? `${slot.cooldown.toFixed(1)}s` : `${slot.energyCost}NL`}
+                  <div key={`p1_${slot.id}`} className="relative pt-2">
+                    {canUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpgradeSkillSlot('player', idx)}
+                        aria-label={`Nâng cấp ${slot.name}`}
+                        className="absolute -top-1 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-full bg-amber-300 hover:bg-amber-200 text-stone-950 border border-stone-900 shadow flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title={def?.description || slot.name}
+                      onClick={() => {
+                        soundEngine.unlock();
+                        inputManagerRef.current?.queuePlayerSkill(1, idx);
+                      }}
+                      className={`relative px-2 py-1 rounded-xl border border-stone-900 flex items-center gap-1.5 min-w-[74px] ${
+                        ready ? 'text-stone-950' : 'bg-stone-800 text-stone-400 opacity-75'
+                      }`}
+                      style={ready ? {backgroundColor: slot.accentColor} : undefined}
+                    >
+                      <CharacterSkillIcon iconId={slot.iconId} className="w-3.5 h-3.5 shrink-0" />
+                      <div className="text-left leading-tight min-w-0">
+                        <div className="text-[9px] font-extrabold tabular-nums">
+                          {slot.key} · {onCooldown ? `${slot.cooldown.toFixed(1)}s` : `C${slot.level}`}
+                        </div>
+                        <div className="text-[10px] font-display font-extrabold truncate max-w-[58px]">
+                          {slot.name}
+                        </div>
                       </div>
-                      <div className="text-[10px] font-display font-extrabold truncate max-w-[58px]">
-                        {slot.name}
-                      </div>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
             </div>
 
-            {/* P2 6-Skill Hotbar */}
-            <div className="flex items-center justify-center lg:justify-end gap-1.5 flex-wrap bg-stone-950/75 border border-rose-700/60 rounded-2xl px-2.5 py-1.5">
-              <span className="text-[10px] font-extrabold text-rose-300 mr-1">P2</span>
+            {/* P2 Normal Attack (Num0) + 6-Skill Hotbar + Dodge (RShift) */}
+            <div className="flex items-center justify-center lg:justify-end gap-1.5 flex-wrap bg-stone-950/80 border border-rose-700/60 rounded-2xl px-2.5 py-1.5">
+              <span className="text-[10px] font-extrabold text-rose-300 mr-0.5">
+                P2 (Arrows · Num0 Đánh)
+              </span>
               {hud.p2Skills.map((slot, idx) => {
                 const def = p2SkillDefs[idx];
                 const onCooldown = slot.cooldown > 0;
                 const noCharges = slot.chargesRemaining !== null && slot.chargesRemaining <= 0;
                 const lowEnergy = slot.energyCost > 0 && hud.enemyEnergy < slot.energyCost;
                 const ready = !onCooldown && !noCharges && !lowEnergy;
+                const canUpgrade = canUpgradeSkillSlot(
+                  {
+                    matchLevel: hud.enemyLevel,
+                    skillPoints: hud.enemySkillPoints,
+                    skills: hud.p2Skills,
+                  },
+                  idx
+                );
                 return (
-                  <button
-                    key={`p2_${slot.id}`}
-                    type="button"
-                    title={def?.description || slot.name}
-                    onClick={() => {
-                      soundEngine.unlock();
-                      inputManagerRef.current?.queuePlayerSkill(2, idx);
-                    }}
-                    className={`relative px-2 py-1 rounded-xl border border-stone-900 flex items-center gap-1.5 min-w-[74px] ${
-                      ready ? 'text-stone-950' : 'bg-stone-800 text-stone-400 opacity-75'
-                    }`}
-                    style={ready ? {backgroundColor: slot.accentColor} : undefined}
-                  >
-                    <CharacterSkillIcon iconId={slot.iconId} className="w-3.5 h-3.5 shrink-0" />
-                    <div className="text-left leading-tight min-w-0">
-                      <div className="text-[9px] font-extrabold tabular-nums">
-                        {P2_KEY_LABELS[idx]} · {onCooldown ? `${slot.cooldown.toFixed(1)}s` : `${slot.energyCost}NL`}
+                  <div key={`p2_${slot.id}`} className="relative pt-2">
+                    {canUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpgradeSkillSlot('enemy', idx)}
+                        aria-label={`Nâng cấp P2 ${slot.name}`}
+                        className="absolute -top-1 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-full bg-amber-300 hover:bg-amber-200 text-stone-950 border border-stone-900 shadow flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title={def?.description || slot.name}
+                      onClick={() => {
+                        soundEngine.unlock();
+                        inputManagerRef.current?.queuePlayerSkill(2, idx);
+                      }}
+                      className={`relative px-2 py-1 rounded-xl border border-stone-900 flex items-center gap-1.5 min-w-[74px] ${
+                        ready ? 'text-stone-950' : 'bg-stone-800 text-stone-400 opacity-75'
+                      }`}
+                      style={ready ? {backgroundColor: slot.accentColor} : undefined}
+                    >
+                      <CharacterSkillIcon iconId={slot.iconId} className="w-3.5 h-3.5 shrink-0" />
+                      <div className="text-left leading-tight min-w-0">
+                        <div className="text-[9px] font-extrabold tabular-nums">
+                          {P2_KEY_LABELS[idx]} ·{' '}
+                          {onCooldown ? `${slot.cooldown.toFixed(1)}s` : `C${slot.level}`}
+                        </div>
+                        <div className="text-[10px] font-display font-extrabold truncate max-w-[58px]">
+                          {slot.name}
+                        </div>
                       </div>
-                      <div className="text-[10px] font-display font-extrabold truncate max-w-[58px]">
-                        {slot.name}
-                      </div>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
               <button
@@ -1295,19 +2026,17 @@ export function ArenaScreen({
                   soundEngine.unlock();
                   inputManagerRef.current?.queuePlayerDodge(2);
                 }}
-                className={`px-2 py-1.5 rounded-xl border border-stone-900 text-[10px] font-extrabold flex items-center gap-1 ${
-                  p2DodgeReady ? 'bg-sky-400 text-stone-950' : 'bg-stone-800 text-stone-400'
-                }`}
+                className="px-2 py-1.5 rounded-xl border border-stone-900 text-[10px] font-extrabold flex items-center gap-1 bg-sky-400 text-stone-950 cursor-pointer"
               >
                 <Wind className="w-3.5 h-3.5" />
-                <span className="tabular-nums">{p2DodgeReady ? 'Num0' : `${hud.p2DodgeCooldown.toFixed(1)}s`}</span>
+                <span className="tabular-nums">RShift</span>
               </button>
             </div>
           </div>
         </footer>
       ) : isDesktop ? (
-        <footer className="relative z-20 px-4 py-2.5 bg-gradient-to-t from-stone-950/95 via-stone-950/85 to-transparent">
-          <div className="max-w-6xl mx-auto flex items-center justify-center gap-2 flex-wrap">
+        <footer className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-4 py-2.5 bg-gradient-to-t from-stone-950/90 via-stone-950/40 to-transparent">
+          <div className="pointer-events-auto max-w-6xl mx-auto flex items-end justify-center gap-2 flex-wrap">
             <div className="px-2.5 py-1.5 rounded-2xl bg-stone-900/90 border-2 border-stone-700 text-amber-100 flex items-center gap-2">
               <div className="flex flex-col items-center leading-none text-[10px] font-extrabold">
                 <span className="px-1.5 py-0.5 rounded bg-stone-700 border border-stone-500 mb-0.5">
@@ -1322,98 +2051,153 @@ export function ArenaScreen({
               <span className="text-[11px] font-bold text-stone-300 hidden xl:inline">Di chuyển</span>
             </div>
 
+            {/* Normal Attack (Click/Hold Left Mouse or button) */}
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                soundEngine.unlock();
+                inputManagerRef.current?.setMouseAttackHeld(true);
+              }}
+              onPointerUp={() => inputManagerRef.current?.setMouseAttackHeld(false)}
+              onPointerCancel={() => inputManagerRef.current?.setMouseAttackHeld(false)}
+              onPointerLeave={() => inputManagerRef.current?.setMouseAttackHeld(false)}
+              className="relative px-3 py-2 rounded-2xl border-2 border-stone-900 bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-[0_3px_0_#1c1917] flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+              title="Giữ hoặc nhấn Chuột Trái để đánh chuỗi 4 đòn (0s hồi chiêu)"
+            >
+              <Swords className="w-4.5 h-4.5" />
+              <div className="text-left">
+                <div className="text-[9px] font-extrabold leading-none text-amber-200 whitespace-nowrap">
+                  CHUỘT TRÁI · 4 ĐÒN
+                </div>
+                <div className="font-display text-xs font-extrabold whitespace-nowrap flex items-center gap-1 mt-0.5">
+                  <span>Đánh thường</span>
+                  <span className="flex gap-0.5 ml-0.5">
+                    {[0, 1, 2, 3].map((step) => (
+                      <span
+                        key={step}
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          myNormalStep === step ? 'bg-amber-300' : 'bg-white/35'
+                        }`}
+                      />
+                    ))}
+                  </span>
+                </div>
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 soundEngine.unlock();
                 inputManagerRef.current?.queueDodge();
               }}
-              className={`relative px-3 py-2 rounded-2xl border-2 border-stone-900 flex items-center gap-1.5 transition-all active:scale-95 ${
+              className={`relative px-3 py-2 rounded-2xl border-2 border-stone-900 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
                 dodgeReady
                   ? 'bg-sky-400 text-stone-950 shadow-[0_3px_0_#0c4a6e] hover:brightness-105'
                   : 'bg-stone-800 text-stone-400 opacity-75'
               }`}
+              title="Né đòn tự do (0s hồi chiêu) - né trúng đòn kích hoạt Phản Công"
             >
               <Wind className="w-4.5 h-4.5" />
               <div className="text-left">
                 <div className="text-[9px] font-extrabold leading-none">SPACE</div>
-                <div className="font-display text-xs font-extrabold tabular-nums">
-                  {dodgeReady ? 'Né đòn' : `${hud.dodgeCooldown.toFixed(1)}s`}
+                <div className="font-display text-xs font-extrabold tabular-nums whitespace-nowrap">
+                  Né đòn
                 </div>
               </div>
             </button>
 
-            {hud.skills.map((slot, idx) => {
-              const def = p1SkillDefs[idx];
+            {mySkills.map((slot, idx) => {
+              const def = mySkillDefs[idx];
               const onCooldown = slot.cooldown > 0;
               const noCharges = slot.chargesRemaining !== null && slot.chargesRemaining <= 0;
-              const lowEnergy = slot.energyCost > 0 && hud.playerEnergy < slot.energyCost;
+              const lowEnergy = slot.energyCost > 0 && myEnergy < slot.energyCost;
               const ready = !onCooldown && !noCharges && !lowEnergy;
               const isUltimate = idx === 5;
+              const canUpgrade = canUpgradeSkillSlot(
+                {
+                  matchLevel: myLevel,
+                  skillPoints: mySkillPoints,
+                  skills: mySkills,
+                },
+                idx
+              );
 
               return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    inputManagerRef.current?.queueSkill(idx);
-                  }}
-                  title={def?.description || slot.name}
-                  aria-label={`${slot.key} – ${slot.name}`}
-                  className={`relative min-w-[96px] px-2.5 py-1.5 rounded-2xl border-2 flex items-center gap-2 transition-all active:scale-95 ${
-                    ready
-                      ? `${
-                          isUltimate
-                            ? 'border-amber-200 ring-2 ring-amber-400/65 shadow-[0_3px_0_#1c1917,0_0_12px_rgba(251,191,36,0.45)]'
-                            : 'border-stone-900 shadow-[0_3px_0_#1c1917]'
-                        } text-stone-950 hover:-translate-y-0.5`
-                      : 'bg-stone-800/95 border-stone-900 text-stone-400 opacity-75'
-                  }`}
-                  style={ready ? {backgroundColor: slot.accentColor} : undefined}
-                >
-                  <div className="relative w-8 h-8 rounded-xl bg-stone-950/20 flex items-center justify-center shrink-0 overflow-hidden">
-                    <CharacterSkillIcon iconId={slot.iconId} className="w-4.5 h-4.5" />
-                    <CooldownCircle remaining={slot.cooldown} total={slot.cooldownMax} size={32} />
-                    {onCooldown && (
-                      <div className="absolute inset-0 bg-stone-950/65 flex items-center justify-center text-[10px] font-extrabold text-white tabular-nums">
-                        {slot.cooldown.toFixed(1)}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="text-left min-w-0">
-                    <div className="flex items-center gap-1">
-                      <span className="px-1.5 py-0.2 rounded bg-stone-900 text-amber-300 text-[10px] font-extrabold">
-                        {slot.key}
-                      </span>
-                      <span className="text-[10px] font-extrabold tabular-nums">
-                        {onCooldown
-                          ? `${slot.cooldown.toFixed(1)}s`
-                          : slot.energyCost === 0
-                            ? '+NL'
-                            : `${slot.energyCost}NL`}
-                      </span>
-                    </div>
-                    <div className="font-display text-[11px] font-extrabold truncate leading-tight mt-0.5">
-                      {slot.name}
-                    </div>
-                  </div>
-
-                  {slot.chargesRemaining !== null && (
-                    <span className="absolute -top-1.5 -right-1.5 px-1.5 rounded-full bg-emerald-500 text-stone-950 text-[9px] font-extrabold border border-stone-900 tabular-nums">
-                      {slot.chargesRemaining}
-                    </span>
+                <div key={slot.id} className="relative pt-3">
+                  {canUpgrade && (
+                    <button
+                      type="button"
+                      onClick={() => handleUpgradeSkillSlot(localRole, idx)}
+                      title={`Nâng cấp ${slot.name} lên Cấp ${slot.level + 1}`}
+                      aria-label={`Nâng cấp ${slot.name}`}
+                      className="absolute -top-0.5 left-1/2 -translate-x-1/2 z-10 px-2 h-5 rounded-full bg-amber-300 hover:bg-amber-200 text-stone-950 border-2 border-stone-900 shadow flex items-center gap-0.5 text-[10px] font-black cursor-pointer animate-bounce"
+                    >
+                      <Plus className="w-3 h-3 stroke-[3]" />
+                      <span>Cấp {slot.level + 1}</span>
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      inputManagerRef.current?.queueSkill(idx);
+                    }}
+                    title={def?.description || slot.name}
+                    aria-label={`${slot.key} – ${slot.name}`}
+                    className={`relative min-w-[94px] px-2.5 py-1.5 rounded-2xl border-2 flex items-center gap-2 transition-all active:scale-95 cursor-pointer ${
+                      ready
+                        ? `${
+                            isUltimate
+                              ? 'border-amber-200 ring-2 ring-amber-400/65 shadow-[0_3px_0_#1c1917,0_0_12px_rgba(251,191,36,0.45)]'
+                              : 'border-stone-900 shadow-[0_3px_0_#1c1917]'
+                          } text-stone-950 hover:-translate-y-0.5`
+                        : 'bg-stone-800/95 border-stone-900 text-stone-400 opacity-75'
+                    }`}
+                    style={ready ? {backgroundColor: slot.accentColor} : undefined}
+                  >
+                    <div className="relative w-8 h-8 rounded-xl bg-stone-950/20 flex items-center justify-center shrink-0 overflow-hidden">
+                      <CharacterSkillIcon iconId={slot.iconId} className="w-4.5 h-4.5" />
+                      <CooldownCircle remaining={slot.cooldown} total={slot.cooldownMax} size={32} />
+                      {onCooldown && (
+                        <div className="absolute inset-0 bg-stone-950/65 flex items-center justify-center text-[10px] font-extrabold text-white tabular-nums">
+                          {slot.cooldown.toFixed(1)}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-left min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="px-1.5 py-0.2 rounded bg-stone-900 text-amber-300 text-[10px] font-extrabold">
+                          {slot.key}
+                        </span>
+                        <span className="text-[10px] font-extrabold tabular-nums">
+                          {onCooldown
+                            ? `${slot.cooldown.toFixed(1)}s`
+                            : `Lv${slot.level}`}
+                        </span>
+                      </div>
+                      <div className="font-display text-[11px] font-extrabold truncate leading-tight mt-0.5">
+                        {slot.name}
+                      </div>
+                    </div>
+
+                    {slot.chargesRemaining !== null && (
+                      <span className="absolute -top-1.5 -right-1.5 px-1.5 rounded-full bg-emerald-500 text-stone-950 text-[9px] font-extrabold border border-stone-900 tabular-nums">
+                        {slot.chargesRemaining}
+                      </span>
+                    )}
+                  </button>
+                </div>
               );
             })}
           </div>
         </footer>
       ) : (
-        /* Mobile Multi-Touch Control Deck (AI Mode) */
-        <div className="relative z-20 flex items-end justify-between px-3 pb-safe pt-1 bg-gradient-to-t from-stone-950/90 via-stone-950/50 to-transparent">
-          <div className="flex flex-col items-center shrink-0">
+        /* Mobile Multi-Touch Control Deck */
+        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex items-end justify-between px-3 pb-safe pt-2 bg-gradient-to-t from-stone-950/85 via-stone-950/35 to-transparent">
+          <div className="pointer-events-auto flex flex-col items-center shrink-0">
             <div
               onPointerDown={handleJoyPointerDown}
               onPointerMove={handleJoyPointerMove}
@@ -1437,58 +2221,81 @@ export function ArenaScreen({
             <span className="mt-0.5 text-[10px] font-bold text-amber-100/80">Di chuyển</span>
           </div>
 
-          <div className="flex flex-col items-end gap-1.5 pb-0.5">
-            <div className="grid grid-cols-5 gap-1.5">
-              {hud.skills.slice(1).map((slot, i) => {
-                const idx = i + 1;
+          <div className="pointer-events-auto flex flex-col items-end gap-1.5 pb-0.5">
+            {/* 6 Active Skills (3x2 grid >= 44px touch targets) + in-match + upgrade pills */}
+            <div className="grid grid-cols-3 gap-2">
+              {mySkills.map((slot, idx) => {
                 const onCooldown = slot.cooldown > 0;
                 const noCharges = slot.chargesRemaining !== null && slot.chargesRemaining <= 0;
-                const lowEnergy = hud.playerEnergy < slot.energyCost;
+                const lowEnergy = slot.energyCost > 0 && myEnergy < slot.energyCost;
                 const ready = !onCooldown && !noCharges && !lowEnergy;
                 const isUltimate = idx === 5;
+                const canUpgrade = canUpgradeSkillSlot(
+                  {
+                    matchLevel: myLevel,
+                    skillPoints: mySkillPoints,
+                    skills: mySkills,
+                  },
+                  idx
+                );
 
                 return (
-                  <button
-                    key={slot.id}
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      soundEngine.unlock();
-                      inputManagerRef.current?.queueSkill(idx);
-                    }}
-                    aria-label={`${slot.key} – ${slot.name} (${slot.energyCost} năng lượng)`}
-                    className={`relative w-11 h-11 rounded-full border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 active:scale-95 transition-all no-touch-scroll touch-none ${
-                      ready
-                        ? `text-stone-950 ring-2 ${isUltimate ? 'ring-amber-300' : 'ring-white/75'} brightness-105`
-                        : 'bg-stone-800/90 text-stone-400 opacity-65'
-                    }`}
-                    style={ready ? {backgroundColor: slot.accentColor} : undefined}
-                  >
-                    <CharacterSkillIcon iconId={slot.iconId} className="w-5 h-5" />
-                    <CooldownCircle remaining={slot.cooldown} total={slot.cooldownMax} size={44} />
-
-                    {onCooldown && (
-                      <span className="absolute inset-0 rounded-full bg-stone-950/70 flex items-center justify-center text-[10px] font-extrabold text-white tabular-nums">
-                        {slot.cooldown.toFixed(1)}
-                      </span>
-                    )}
-
-                    {!onCooldown && (
-                      <span
-                        className={`absolute -bottom-1 -right-1 px-1 rounded text-[8px] font-extrabold border border-stone-900 tabular-nums ${
-                          lowEnergy ? 'bg-rose-600 text-white' : 'bg-stone-900 text-amber-300'
-                        }`}
+                  <div key={slot.id} className="relative">
+                    {canUpgrade && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleUpgradeSkillSlot(localRole, idx);
+                        }}
+                        aria-label={`Nâng cấp ${slot.name}`}
+                        className="absolute -top-2 left-1/2 -translate-x-1/2 z-10 w-6 h-6 rounded-full bg-amber-300 text-stone-950 border-2 border-stone-900 shadow flex items-center justify-center no-touch-scroll touch-none"
                       >
-                        {slot.energyCost}
-                      </span>
+                        <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        soundEngine.unlock();
+                        inputManagerRef.current?.queueSkill(idx);
+                      }}
+                      aria-label={`${slot.key} – ${slot.name} (${slot.energyCost} năng lượng)`}
+                      className={`relative w-11 h-11 rounded-full border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 active:scale-95 transition-all no-touch-scroll touch-none ${
+                        ready
+                          ? `text-stone-950 ring-2 ${isUltimate ? 'ring-amber-300' : 'ring-white/75'} brightness-105`
+                          : 'bg-stone-800/90 text-stone-400 opacity-65'
+                      }`}
+                      style={ready ? {backgroundColor: slot.accentColor} : undefined}
+                    >
+                      <CharacterSkillIcon iconId={slot.iconId} className="w-5 h-5" />
+                      <CooldownCircle remaining={slot.cooldown} total={slot.cooldownMax} size={44} />
 
-                    {slot.chargesRemaining !== null && (
-                      <span className="absolute -top-1 -left-1 px-1 rounded bg-emerald-500 text-stone-950 text-[8px] font-extrabold border border-stone-900 tabular-nums">
-                        {slot.chargesRemaining}
-                      </span>
-                    )}
-                  </button>
+                      {onCooldown && (
+                        <span className="absolute inset-0 rounded-full bg-stone-950/70 flex items-center justify-center text-[10px] font-extrabold text-white tabular-nums">
+                          {slot.cooldown.toFixed(1)}
+                        </span>
+                      )}
+
+                      {!onCooldown && (
+                        <span
+                          className={`absolute -bottom-1 -right-1 px-1 rounded text-[8px] font-extrabold border border-stone-900 tabular-nums ${
+                            lowEnergy ? 'bg-rose-600 text-white' : 'bg-stone-900 text-amber-300'
+                          }`}
+                        >
+                          C{slot.level}
+                        </span>
+                      )}
+
+                      {slot.chargesRemaining !== null && (
+                        <span className="absolute -top-1 -left-1 px-1 rounded bg-emerald-500 text-stone-950 text-[8px] font-extrabold border border-stone-900 tabular-nums">
+                          {slot.chargesRemaining}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -1502,70 +2309,98 @@ export function ArenaScreen({
                     soundEngine.unlock();
                     inputManagerRef.current?.queueDodge();
                   }}
-                  className={`relative w-13 h-13 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 active:scale-95 transition-all no-touch-scroll touch-none ${
-                    dodgeReady
-                      ? 'bg-sky-400 text-stone-950'
-                      : 'bg-stone-700 text-stone-300 opacity-75'
-                  }`}
+                  className="relative w-13 h-13 rounded-full border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 active:scale-95 transition-all no-touch-scroll touch-none bg-sky-400 text-stone-950"
                   aria-label="Né tránh"
                 >
                   <Wind className="w-5.5 h-5.5" />
-                  <CooldownCircle remaining={hud.dodgeCooldown} total={hud.dodgeCooldownMax} size={52} />
-                  {!dodgeReady && (
-                    <span className="absolute inset-0 rounded-full bg-stone-950/60 flex items-center justify-center text-[11px] font-extrabold text-white tabular-nums">
-                      {hud.dodgeCooldown.toFixed(1)}
-                    </span>
-                  )}
                 </button>
                 <span className="mt-0.5 text-[10px] font-bold text-sky-200">Né</span>
               </div>
 
-              {(() => {
-                const jSlot = hud.skills[0];
-                const jCooldown = jSlot?.cooldown ?? hud.attackCooldown;
-                return (
-                  <div className="flex flex-col items-center">
-                    <button
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        soundEngine.unlock();
-                        inputManagerRef.current?.queueSkill(0);
-                      }}
-                      className="relative w-16 h-16 rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-white border-3 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center active:translate-y-1 active:scale-95 transition-all no-touch-scroll touch-none"
-                      aria-label={jSlot?.name || 'Đánh thường'}
-                    >
-                      {jSlot ? (
-                        <CharacterSkillIcon iconId={jSlot.iconId} className="w-7 h-7" />
-                      ) : (
-                        <Swords className="w-7 h-7" />
-                      )}
-                      {jCooldown > 0 && (
-                        <CooldownCircle remaining={jCooldown} total={jSlot?.cooldownMax || 0.4} size={64} />
-                      )}
-                    </button>
-                    <span className="mt-0.5 text-[10px] font-extrabold text-rose-200 max-w-[74px] truncate">
-                      {jSlot?.name || 'Đánh'}
-                    </span>
-                  </div>
-                );
-              })()}
+              <div className="flex flex-col items-center">
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    soundEngine.unlock();
+                    inputManagerRef.current?.setMobileAttackHeld(true);
+                  }}
+                  onPointerUp={() => inputManagerRef.current?.setMobileAttackHeld(false)}
+                  onPointerCancel={() => inputManagerRef.current?.setMobileAttackHeld(false)}
+                  onPointerLeave={() => inputManagerRef.current?.setMobileAttackHeld(false)}
+                  className="relative w-16 h-16 rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-white border-3 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center active:translate-y-1 active:scale-95 transition-all no-touch-scroll touch-none"
+                  aria-label="Đánh thường (giữ hoặc chạm)"
+                >
+                  <Swords className="w-7 h-7" />
+                </button>
+                <span className="mt-0.5 text-[10px] font-extrabold text-rose-200 whitespace-nowrap">
+                  Đánh ({myNormalStep + 1}/4)
+                </span>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ===================== PAUSE OVERLAY MODAL ===================== */}
-      {phase === 'PAUSED' && (
+      {/* ===================== IN-MATCH MOBA EQUIPMENT SHOP OVERLAY ===================== */}
+      <EquipmentShopModal
+        open={shopOpen && phase === 'FIGHTING'}
+        mode={mode}
+        activeBuyer={isOnlineMode ? localRole : shopBuyer}
+        onChangeBuyer={setShopBuyer}
+        playerSnapshot={{
+          id: 'player',
+          name: isOnlineMode && onlinePlayerName ? onlinePlayerName : playerRooster.name,
+          roosterId: playerRooster.id,
+          level: hud.playerLevel,
+          gold: hud.playerGold,
+          hp: hud.playerHp,
+          maxHp: hud.playerMaxHp,
+          energy: hud.playerEnergy,
+          maxEnergy: hud.playerMaxEnergy,
+          inventory: hud.playerInventory,
+          computedStats: hud.playerComputedStats,
+        }}
+        enemySnapshot={{
+          id: 'enemy',
+          name: isOnlineMode && onlineEnemyName ? onlineEnemyName : enemyRooster.name,
+          roosterId: enemyRooster.id,
+          level: hud.enemyLevel,
+          gold: hud.enemyGold,
+          hp: hud.enemyHp,
+          maxHp: hud.enemyMaxHp,
+          energy: hud.enemyEnergy,
+          maxEnergy: hud.enemyMaxEnergy,
+          inventory: hud.enemyInventory,
+          computedStats: hud.enemyComputedStats,
+        }}
+        onBuyItem={handleBuyItem}
+        onSellSlot={handleSellSlot}
+        onClose={() => setShopVisible(false)}
+      />
+
+      {/* ===================== PAUSE / ONLINE MENU OVERLAY MODAL ===================== */}
+      {((phase === 'PAUSED' && !isOnlineMode) ||
+        (isOnlineMode && onlineMenuOpen && phase === 'FIGHTING')) && (
         <div className="absolute inset-0 z-40 bg-stone-950/75 backdrop-blur-sm flex items-center justify-center p-5">
           <div className="w-full max-w-sm rounded-3xl bg-[#FEF3C7] border-3 border-stone-900 shadow-[0_6px_0_#1c1917] p-5 text-stone-900">
             <h2 className="font-display text-2xl font-extrabold text-center mb-1">
-              Tạm Dừng Trận Đấu
+              {isOnlineMode ? 'Menu Trận Đấu Online' : 'Tạm Dừng Trận Đấu'}
             </h2>
             <p className="text-xs text-center text-stone-600 mb-4">
-              {activeMap.name} · {isLocal2P ? 'Đấu 2 Người' : `AI ${diffDef.name}`} ·{' '}
-              {playerRooster.name} vs {enemyRooster.name}
+              {activeMap.name} ·{' '}
+              {isLocal2P
+                ? 'Đấu 2 Người'
+                : isOnlineMode
+                  ? `Online PvP (${pingMs}ms)`
+                  : `AI ${diffDef.name}`}{' '}
+              · {playerRooster.name} vs {enemyRooster.name}
             </p>
+            {isOnlineMode && (
+              <div className="mb-3 rounded-xl bg-amber-100 border border-amber-300 px-3 py-1.5 text-center text-[11px] font-bold text-amber-900">
+                Trận đấu trực tuyến vẫn tiếp tục trên máy chủ.
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 mb-3">
               <button
@@ -1574,7 +2409,7 @@ export function ArenaScreen({
                   soundEngine.playClick();
                   onUpdateSettings({musicVolume: settings.musicVolume > 0 ? 0 : 0.45});
                 }}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-100 border border-amber-300 text-xs font-bold"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-100 border border-amber-300 text-xs font-bold cursor-pointer"
               >
                 {settings.musicVolume > 0 ? (
                   <Volume2 className="w-4 h-4 text-emerald-700" />
@@ -1588,7 +2423,7 @@ export function ArenaScreen({
                 onClick={() => {
                   onUpdateSettings({sfxVolume: settings.sfxVolume > 0 ? 0 : 0.75});
                 }}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-100 border border-amber-300 text-xs font-bold"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-100 border border-amber-300 text-xs font-bold cursor-pointer"
               >
                 {settings.sfxVolume > 0 ? (
                   <Volume2 className="w-4 h-4 text-emerald-700" />
@@ -1607,7 +2442,7 @@ export function ArenaScreen({
                   const nextMode = isDesktop ? 'mobile' : 'desktop';
                   onUpdateSettings({layoutMode: nextMode});
                 }}
-                className="w-full mb-4 py-2 px-3 rounded-xl bg-white border-2 border-stone-300 text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-stone-50"
+                className="w-full mb-4 py-2 px-3 rounded-xl bg-white border-2 border-stone-300 text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-stone-50 cursor-pointer"
               >
                 {isDesktop ? (
                   <>
@@ -1627,20 +2462,22 @@ export function ArenaScreen({
               <button
                 type="button"
                 onClick={handlePauseToggle}
-                className="w-full py-3 rounded-2xl bg-emerald-500 text-white font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-2 active:translate-y-0.5"
+                className="w-full py-3 rounded-2xl bg-emerald-500 text-white font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-2 active:translate-y-0.5 cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>Tiếp Tục Chiến Đấu (ESC / Enter)</span>
               </button>
-              <button
-                type="button"
-                onClick={handleRestart}
-                className="w-full py-3 rounded-2xl bg-amber-400 text-stone-900 font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-2 active:translate-y-0.5"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Đấu Lại Từ Đầu</span>
-              </button>
-              {onChangeSetup && (
+              {!isOnlineMode && (
+                <button
+                  type="button"
+                  onClick={handleRestart}
+                  className="w-full py-3 rounded-2xl bg-amber-400 text-stone-900 font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-2 active:translate-y-0.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Đấu Lại Từ Đầu</span>
+                </button>
+              )}
+              {!isOnlineMode && onChangeSetup && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1648,7 +2485,7 @@ export function ArenaScreen({
                     soundEngine.stopMusic();
                     onChangeSetup();
                   }}
-                  className="w-full py-2.5 rounded-2xl bg-sky-100 text-sky-900 font-extrabold text-sm border-2 border-stone-900 flex items-center justify-center gap-2"
+                  className="w-full py-2.5 rounded-2xl bg-sky-100 text-sky-900 font-extrabold text-sm border-2 border-stone-900 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Users className="w-4 h-4" />
                   <span>{isLocal2P ? 'Chọn Lại Gà (2P)' : 'Chọn Chế Độ / Độ Khó'}</span>
@@ -1659,78 +2496,88 @@ export function ArenaScreen({
                 onClick={() => {
                   soundEngine.playClick();
                   soundEngine.stopMusic();
+                  if (isOnlineMode) multiplayerClient.leaveRoom();
                   onExitToMenu();
                 }}
-                className="w-full py-2.5 rounded-2xl bg-stone-200 text-stone-800 font-bold text-sm border-2 border-stone-900 flex items-center justify-center gap-2"
+                className="w-full py-2.5 rounded-2xl bg-stone-200 text-stone-800 font-bold text-sm border-2 border-stone-900 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>Về Menu Chính</span>
+                <span>{isOnlineMode ? 'Rời Trận Đấu' : 'Về Menu Chính'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ===================== MATCH FINISHED MODAL ===================== */}
+      {/* ===================== MATCH FINISHED MODAL (12 MOBA STATS) ===================== */}
       {phase === 'FINISHED' && matchResult && (
-        <div className="absolute inset-0 z-40 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-[#FEF3C7] border-3 border-stone-900 shadow-[0_8px_0_#1c1917] p-5 text-stone-900">
+        <div className="absolute inset-0 z-40 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-lg max-h-[94dvh] overflow-y-auto rounded-3xl bg-[#FEF3C7] border-3 border-stone-900 shadow-[0_8px_0_#1c1917] p-4 sm:p-5 text-stone-900">
             {matchResult.mode === 'LOCAL_2P' ? (
-              /* LOCAL 2 PLAYER RESULT BOARD */
               <>
-                <div className="flex flex-col items-center text-center">
-                  <div
-                    className={`w-14 h-14 rounded-2xl border-2 border-stone-900 flex items-center justify-center mb-2 text-white ${
-                      matchResult.winnerId === 'player' ? 'bg-emerald-500' : 'bg-rose-500'
-                    }`}
-                  >
-                    <Trophy className="w-8 h-8" />
-                  </div>
-                  <h2
-                    className={`font-display text-3xl font-extrabold ${
-                      matchResult.winnerId === 'player' ? 'text-emerald-700' : 'text-rose-700'
-                    }`}
-                  >
-                    {matchResult.winnerId === 'player'
-                      ? 'PLAYER 1 CHIẾN THẮNG!'
-                      : 'PLAYER 2 CHIẾN THẮNG!'}
-                  </h2>
-                  <p className="text-xs font-semibold text-stone-600 mt-0.5">
-                    {activeMap.name} ·{' '}
-                    {matchResult.winnerId === 'player' ? playerRooster.name : enemyRooster.name}{' '}
-                    giành chiến thắng sau {matchResult.stats.durationSec.toFixed(1)}s
-                  </p>
-
-                  <div className="my-2">
-                    <RoosterPreview
-                      rooster={matchResult.winnerId === 'player' ? playerRooster : enemyRooster}
-                      size={74}
-                      animate={true}
-                    />
+                <div className="flex items-center justify-center gap-3 text-left mb-3">
+                  <RoosterPreview
+                    rooster={matchResult.winnerId === 'player' ? playerRooster : enemyRooster}
+                    skinId={matchResult.winnerId === 'player' ? playerSkinId : enemySkinId}
+                    size={64}
+                    animate={true}
+                  />
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-800">
+                      <Trophy className="w-4 h-4 text-amber-600" />
+                      <span>{activeMap.name}</span>
+                    </div>
+                    <h2
+                      className={`font-display text-2xl sm:text-3xl font-extrabold leading-tight ${
+                        matchResult.winnerId === 'player' ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {matchResult.winnerId === 'player'
+                        ? 'PLAYER 1 CHIẾN THẮNG!'
+                        : 'PLAYER 2 CHIẾN THẮNG!'}
+                    </h2>
+                    <p className="text-xs font-semibold text-stone-600">
+                      {matchResult.winnerId === 'player' ? playerRooster.name : enemyRooster.name}{' '}
+                      thắng sau {formatClock(matchResult.stats.durationSec)} ({matchResult.stats.durationSec.toFixed(1)}s)
+                    </p>
                   </div>
                 </div>
 
-                {/* P1 vs P2 Comparison Scoreboard */}
-                <div className="rounded-2xl bg-white/85 border border-amber-300 p-3 mb-3 text-xs space-y-1.5">
+                <div className="rounded-2xl bg-white/90 border border-amber-300 p-3 mb-3 text-xs space-y-1.5">
                   <div className="grid grid-cols-3 font-extrabold text-stone-700 pb-1 border-b border-amber-200">
-                    <span className="text-emerald-700">P1 ({playerRooster.name})</span>
-                    <span className="text-center text-stone-500">Chỉ Số</span>
-                    <span className="text-right text-rose-700">P2 ({enemyRooster.name})</span>
+                    <span className="text-emerald-700 truncate">P1 · {playerRooster.name}</span>
+                    <span className="text-center text-stone-500">12 Chỉ Số</span>
+                    <span className="text-right text-rose-700 truncate">P2 · {enemyRooster.name}</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold">{formatClock(matchResult.stats.durationSec)}</span>
+                    <span className="text-center text-stone-600">Thời gian</span>
+                    <span className="text-right font-bold">{matchResult.stats.durationSec.toFixed(1)}s</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold">Lv.{matchResult.playerLevel ?? 1}</span>
+                    <span className="text-center text-stone-600">Cấp độ</span>
+                    <span className="text-right font-bold">Lv.{matchResult.p2Level ?? 1}</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold text-amber-700">{matchResult.playerGoldEarned ?? 0}G</span>
+                    <span className="text-center text-stone-600">Vàng kiếm được</span>
+                    <span className="text-right font-bold text-amber-700">{matchResult.p2GoldEarned ?? 0}G</span>
                   </div>
                   <div className="grid grid-cols-3 tabular-nums">
                     <span className="font-bold">{matchResult.stats.damageDealt}</span>
-                    <span className="text-center text-stone-600">Sát thương</span>
+                    <span className="text-center text-stone-600">Sát thương gây</span>
                     <span className="text-right font-bold">{matchResult.stats.p2DamageDealt}</span>
                   </div>
                   <div className="grid grid-cols-3 tabular-nums">
-                    <span className="font-bold">{matchResult.stats.hitsLanded}</span>
-                    <span className="text-center text-stone-600">Đòn trúng</span>
-                    <span className="text-right font-bold">{matchResult.stats.p2HitsLanded}</span>
+                    <span className="font-bold">{matchResult.stats.damageTaken}</span>
+                    <span className="text-center text-stone-600">Sát thương chịu</span>
+                    <span className="text-right font-bold">{matchResult.stats.damageDealt}</span>
                   </div>
                   <div className="grid grid-cols-3 tabular-nums">
-                    <span className="font-bold">{matchResult.stats.skillsUsed}</span>
-                    <span className="text-center text-stone-600">Tuyệt kỹ</span>
-                    <span className="text-right font-bold">{matchResult.stats.p2SkillsUsed}</span>
+                    <span className="font-bold">{matchResult.stats.hitsLanded}</span>
+                    <span className="text-center text-stone-600">Đòn đánh trúng</span>
+                    <span className="text-right font-bold">{matchResult.stats.p2HitsLanded}</span>
                   </div>
                   <div className="grid grid-cols-3 tabular-nums">
                     <span className="font-bold">x{matchResult.stats.maxCombo}</span>
@@ -1738,84 +2585,247 @@ export function ArenaScreen({
                     <span className="text-right font-bold">x{matchResult.stats.p2MaxCombo}</span>
                   </div>
                   <div className="grid grid-cols-3 tabular-nums">
-                    <span className="font-bold">{matchResult.playerHpPercent}%</span>
-                    <span className="text-center text-stone-600">HP còn lại</span>
-                    <span className="text-right font-bold">{matchResult.p2HpPercent ?? 0}%</span>
+                    <span className="font-bold">{matchResult.stats.skillsUsed}</span>
+                    <span className="text-center text-stone-600">Tuyệt kỹ dùng</span>
+                    <span className="text-right font-bold">{matchResult.stats.p2SkillsUsed}</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold">{matchResult.stats.perfectDodges}</span>
+                    <span className="text-center text-stone-600">Né hoàn hảo</span>
+                    <span className="text-right font-bold">{matchResult.stats.p2PerfectDodges}</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold">{matchResult.stats.bossSlain}</span>
+                    <span className="text-center text-stone-600">Boss đã hạ</span>
+                    <span className="text-right font-bold">{matchResult.stats.p2BossSlain}</span>
+                  </div>
+                  <div className="grid grid-cols-3 tabular-nums">
+                    <span className="font-bold">{matchResult.stats.runesCollected}</span>
+                    <span className="text-center text-stone-600">Ngọc đã nhặt</span>
+                    <span className="text-right font-bold">{matchResult.stats.p2RunesCollected}</span>
+                  </div>
+
+                  {/* 12. 6-Slot Final Equipment */}
+                  <div className="pt-1.5 border-t border-amber-200 grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="text-[10px] font-extrabold text-emerald-700 mb-1">
+                        Trang bị P1 ({matchResult.playerHpPercent}% HP)
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                          const entry = matchResult.playerInventory?.[idx];
+                          return (
+                            <div
+                              key={idx}
+                              title={entry ? EQUIPMENT_MAP[entry.itemId]?.name : 'Trống'}
+                              className="w-7 h-7 rounded-lg bg-stone-900 border border-emerald-400/60 flex items-center justify-center"
+                            >
+                              {entry ? (
+                                <EquipmentIcon iconId={entry.itemId} className="w-4.5 h-4.5" />
+                              ) : (
+                                <span className="text-[9px] text-stone-600">-</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] font-extrabold text-rose-700 mb-1">
+                        Trang bị P2 ({matchResult.p2HpPercent ?? 0}% HP)
+                      </div>
+                      <div className="flex flex-wrap gap-1 justify-end">
+                        {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                          const entry = matchResult.p2Inventory?.[idx];
+                          return (
+                            <div
+                              key={idx}
+                              title={entry ? EQUIPMENT_MAP[entry.itemId]?.name : 'Trống'}
+                              className="w-7 h-7 rounded-lg bg-stone-900 border border-rose-400/60 flex items-center justify-center"
+                            >
+                              {entry ? (
+                                <EquipmentIcon iconId={entry.itemId} className="w-4.5 h-4.5" />
+                              ) : (
+                                <span className="text-[9px] text-stone-600">-</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </>
             ) : (
-              /* PLAYER VS AI RESULT BOARD */
               <>
-                <div className="flex flex-col items-center text-center">
-                  <div
-                    className={`w-14 h-14 rounded-2xl border-2 border-stone-900 flex items-center justify-center mb-2 ${
-                      matchResult.victory ? 'bg-amber-400 text-stone-900' : 'bg-stone-300 text-stone-700'
-                    }`}
-                  >
-                    {matchResult.victory ? <Trophy className="w-8 h-8" /> : <Shield className="w-8 h-8" />}
-                  </div>
-                  <h2
-                    className={`font-display text-3xl font-extrabold ${
-                      matchResult.victory ? 'text-emerald-700' : 'text-rose-700'
-                    }`}
-                  >
-                    {matchResult.victory ? 'CHIẾN THẮNG!' : 'THẤT BẠI!'}
-                  </h2>
-                  <p className="text-xs font-semibold text-stone-600 mt-0.5">
-                    {activeMap.name} · {matchResult.tierName} · Đấu với {matchResult.enemyRoosterName}
-                  </p>
-
-                  <div className="my-2">
-                    <RoosterPreview
-                      rooster={matchResult.victory ? playerRooster : enemyRooster}
-                      size={74}
-                      animate={true}
-                    />
+                <div className="flex items-center justify-center gap-3 text-left mb-3">
+                  <RoosterPreview
+                    rooster={
+                      matchResult.victory
+                        ? localRole === 'enemy'
+                          ? enemyRooster
+                          : playerRooster
+                        : localRole === 'enemy'
+                          ? playerRooster
+                          : enemyRooster
+                    }
+                    skinId={
+                      matchResult.victory
+                        ? localRole === 'enemy'
+                          ? enemySkinId
+                          : playerSkinId
+                        : localRole === 'enemy'
+                          ? playerSkinId
+                          : enemySkinId
+                    }
+                    size={68}
+                    animate={true}
+                  />
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-800">
+                      {matchResult.victory ? (
+                        <Trophy className="w-4 h-4 text-amber-600" />
+                      ) : (
+                        <Shield className="w-4 h-4 text-stone-600" />
+                      )}
+                      <span>{matchResult.tierName}</span>
+                    </div>
+                    <h2
+                      className={`font-display text-2xl sm:text-3xl font-extrabold leading-tight ${
+                        matchResult.victory ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {matchResult.victory ? 'CHIẾN THẮNG!' : 'THẤT BẠI!'}
+                    </h2>
+                    <p className="text-xs font-semibold text-stone-600">
+                      {activeMap.name} · Đấu với {matchResult.enemyRoosterName}
+                    </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 mb-3">
-                  <div className="rounded-2xl bg-amber-100 border border-amber-300 p-2.5 text-center">
+                <div className="grid grid-cols-2 gap-2 mb-2.5">
+                  <div className="rounded-2xl bg-amber-100 border border-amber-300 p-2 text-center">
                     <div className="text-[11px] font-bold text-amber-800">Xu Nhận Được</div>
-                    <div className="font-display text-xl font-extrabold text-amber-600 tabular-nums">
+                    <div className="font-display text-lg font-extrabold text-amber-600 tabular-nums">
                       +{matchResult.coinsEarned} xu
                     </div>
                   </div>
-                  <div className="rounded-2xl bg-sky-100 border border-sky-300 p-2.5 text-center">
+                  <div className="rounded-2xl bg-sky-100 border border-sky-300 p-2 text-center">
                     <div className="text-[11px] font-bold text-sky-800">Kinh Nghiệm</div>
-                    <div className="font-display text-xl font-extrabold text-sky-700 tabular-nums">
+                    <div className="font-display text-lg font-extrabold text-sky-700 tabular-nums">
                       +{matchResult.xpEarned} XP
                     </div>
                   </div>
                 </div>
 
                 {matchResult.leveledUp && (
-                  <div className="mb-3 py-2 px-3 rounded-xl bg-emerald-100 border border-emerald-400 text-center text-xs font-extrabold text-emerald-800">
+                  <div className="mb-2.5 py-1.5 px-3 rounded-xl bg-emerald-100 border border-emerald-400 text-center text-xs font-extrabold text-emerald-800">
                     Thăng Cấp {matchResult.newLevel}! (+75 xu thưởng lên cấp)
                   </div>
                 )}
 
-                <div className="rounded-2xl bg-white/70 border border-amber-200 p-3 mb-3 text-xs space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-stone-600">Sát thương gây ra</span>
-                    <span className="font-bold tabular-nums">{matchResult.stats.damageDealt}</span>
+                <div className="rounded-2xl bg-white/85 border border-amber-200 p-3 mb-3 text-xs space-y-2">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Thời gian</span>
+                      <span className="font-bold">{formatClock(matchResult.stats.durationSec)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Cấp độ</span>
+                      <span className="font-bold text-emerald-700">
+                        Lv.{matchResult.playerLevel ?? 1} vs Lv.{matchResult.p2Level ?? 1}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Vàng trận</span>
+                      <span className="font-bold text-amber-700">
+                        {matchResult.playerGoldEarned ?? 0}G
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Sát thương gây</span>
+                      <span className="font-bold">{matchResult.stats.damageDealt}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Sát thương chịu</span>
+                      <span className="font-bold">{matchResult.stats.damageTaken}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Đòn trúng</span>
+                      <span className="font-bold">{matchResult.stats.hitsLanded}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Combo tối đa</span>
+                      <span className="font-bold">x{matchResult.stats.maxCombo}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Tuyệt kỹ dùng</span>
+                      <span className="font-bold">{matchResult.stats.skillsUsed}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Né hoàn hảo</span>
+                      <span className="font-bold">{matchResult.stats.perfectDodges}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-600">Boss đã hạ</span>
+                      <span className="font-bold text-rose-700">{matchResult.stats.bossSlain}</span>
+                    </div>
+                    <div className="flex justify-between col-span-2">
+                      <span className="text-stone-600">Ngọc đấu trường đã nhặt</span>
+                      <span className="font-bold text-sky-700">
+                        {matchResult.stats.runesCollected}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-600">Đòn đánh trúng · Combo tối đa</span>
-                    <span className="font-bold tabular-nums">
-                      {matchResult.stats.hitsLanded} · x{matchResult.stats.maxCombo}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-600">Né đòn · Tuyệt kỹ</span>
-                    <span className="font-bold tabular-nums">
-                      {matchResult.stats.dodgesDone} · {matchResult.stats.skillsUsed}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-600">Thời gian trận đấu</span>
-                    <span className="font-bold tabular-nums">{matchResult.stats.durationSec.toFixed(1)}s</span>
+
+                  {/* 12. 6-Slot Final Equipment Comparison */}
+                  <div className="pt-2 border-t border-amber-200 grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="text-[10px] font-extrabold text-emerald-700 mb-1">
+                        Trang bị của bạn ({matchResult.playerHpPercent}% HP)
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                          const entry = matchResult.playerInventory?.[idx];
+                          return (
+                            <div
+                              key={idx}
+                              title={entry ? EQUIPMENT_MAP[entry.itemId]?.name : 'Trống'}
+                              className="w-7 h-7 rounded-lg bg-stone-900 border border-emerald-400/60 flex items-center justify-center"
+                            >
+                              {entry ? (
+                                <EquipmentIcon iconId={entry.itemId} className="w-4.5 h-4.5" />
+                              ) : (
+                                <span className="text-[9px] text-stone-600">-</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] font-extrabold text-rose-700 mb-1">
+                        Trang bị đối thủ ({matchResult.p2HpPercent ?? 0}% HP)
+                      </div>
+                      <div className="flex flex-wrap gap-1 justify-end">
+                        {Array.from({length: MAX_INVENTORY_SLOTS}).map((_, idx) => {
+                          const entry = matchResult.p2Inventory?.[idx];
+                          return (
+                            <div
+                              key={idx}
+                              title={entry ? EQUIPMENT_MAP[entry.itemId]?.name : 'Trống'}
+                              className="w-7 h-7 rounded-lg bg-stone-900 border border-rose-400/60 flex items-center justify-center"
+                            >
+                              {entry ? (
+                                <EquipmentIcon iconId={entry.itemId} className="w-4.5 h-4.5" />
+                              ) : (
+                                <span className="text-[9px] text-stone-600">-</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </>
@@ -1831,10 +2841,10 @@ export function ArenaScreen({
               <button
                 type="button"
                 onClick={handleRestart}
-                className="py-3 px-3 rounded-2xl bg-emerald-500 text-white font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap"
+                className="py-3 px-3 rounded-2xl bg-emerald-500 text-white font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>Chơi Lại</span>
+                <span>{isOnlineMode ? 'Tái Đấu' : 'Chơi Lại'}</span>
               </button>
               {onChangeSetup && (
                 <button
@@ -1843,19 +2853,22 @@ export function ArenaScreen({
                     soundEngine.playClick();
                     onChangeSetup();
                   }}
-                  className="py-3 px-3 rounded-2xl bg-sky-500 text-white font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap"
+                  className="py-3 px-3 rounded-2xl bg-sky-500 text-white font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap cursor-pointer"
                 >
                   <Users className="w-4 h-4 shrink-0" />
-                  <span>{isLocal2P ? 'Đổi Gà' : 'Đổi Chế Độ'}</span>
+                  <span>
+                    {isLocal2P ? 'Đổi Gà' : isOnlineMode ? 'Về Phòng' : 'Đổi Chế Độ'}
+                  </span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playClick();
+                  if (isOnlineMode) multiplayerClient.leaveRoom();
                   onExitToMenu();
                 }}
-                className="py-3 px-3 rounded-2xl bg-amber-400 text-stone-900 font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap"
+                className="py-3 px-3 rounded-2xl bg-amber-400 text-stone-900 font-extrabold text-xs sm:text-sm border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-1 active:translate-y-0.5 whitespace-nowrap cursor-pointer"
               >
                 <Home className="w-4 h-4 shrink-0" />
                 <span>Về Menu</span>

@@ -2,11 +2,11 @@ import {
   spawnFloatingText,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const IRON_SKILLS: CharacterSkillModule = {
@@ -17,15 +17,15 @@ export const IRON_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Thiết Trảo',
-      shortDesc: 'Đòn thép nặng, đẩy lùi & tích nội năng',
-      description: 'Vung cánh bọc thép nện mạnh vào đối thủ, đẩy lùi tốt và hồi +11 nội năng.',
+      shortDesc: 'Trọng trảo đẩy văng & +14 nội năng',
+      description: 'Lao vung cánh bọc thép nện mạnh vào đối thủ, đẩy văng xa và hồi +14 nội năng.',
       archetype: 'melee',
       iconId: 'claw_iron',
       energyCost: 0,
-      energyGainOnHit: 11,
-      cooldown: 0.45,
+      energyGainOnHit: 14,
+      cooldown: 3.1,
       telegraphDuration: 0.08,
-      damageMultiplier: 1.05,
+      damageMultiplier: 1.4,
       accentColor: '#94A3B8',
       secondaryColor: '#FDE68A',
     },
@@ -129,25 +129,16 @@ export const IRON_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Thiết Trảo
-        if (dist < 175) actor.angle = aimAngle;
-        actor.attackWindup = 0.07;
-        actor.attackActive = 0.14;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 125;
-        actor.vy += Math.sin(actor.angle) * 125;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 26,
-          y: actor.y + Math.sin(actor.angle) * 26,
-          angle: actor.angle,
-          radius: 62,
-          color: '#94A3B8',
+        // J: Thiết Trảo (Skill 1 heavy iron bash)
+        triggerSkill1LungeStrike(ctx, {
+          reach: 112,
+          lungeImpulse: 195,
+          knockback: 330,
+          slashColor: '#94A3B8',
           coreColor: '#FEF3C7',
-          life: 0.17,
-          arcSpan: Math.PI * 0.84,
-          thickness: 12,
+          particleKind: 'shard',
+          sfx: 'attack_iron',
         });
-        ctx.playSkillSfx('attack_iron');
         break;
       }
       case 1: {
@@ -234,7 +225,8 @@ export const IRON_SKILLS: CharacterSkillModule = {
           payloadKind: 'IRON_EARTH_SLAM',
           damage: baseDmg,
           knockback: 390,
-          stunDuration: 0.65,
+          stunDuration: 0.35,
+          knockupDuration: 0.48,
           followOwner: true,
           trackTarget: false,
           extraCount: 0,
@@ -264,7 +256,8 @@ export const IRON_SKILLS: CharacterSkillModule = {
           payloadKind: 'IRON_EMPEROR_NOVA',
           damage: baseDmg,
           knockback: 460,
-          stunDuration: 0.75,
+          stunDuration: 0.45,
+          knockupDuration: 0.55,
           followOwner: true,
           trackTarget: false,
           extraCount: 3,

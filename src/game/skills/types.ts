@@ -6,21 +6,10 @@ import {
   ShadowClone,
   TelegraphEffect,
 } from '../../types/game';
-import {VfxWorld} from '../vfxEngine';
+import type {ArenaWorld} from '../worldTypes';
 
 export interface SkillExecutionContext {
-  world: VfxWorld & {
-    player: Fighter;
-    enemy: Fighter;
-    projectiles: Projectile[];
-    hazardZones: HazardZone[];
-    telegraphs: TelegraphEffect[];
-    clones: ShadowClone[];
-    arenaCenterX: number;
-    arenaCenterY: number;
-    arenaRadius: number;
-    nextEntityId: number;
-  };
+  world: ArenaWorld;
   actor: Fighter;
   target: Fighter;
   skill: CharacterSkillDef;
@@ -34,7 +23,9 @@ export interface SkillExecutionContext {
     isSkill: boolean,
     forceCrit?: boolean,
     stunDuration?: number,
-    slowDuration?: number
+    slowDuration?: number,
+    rootDuration?: number,
+    knockupDuration?: number
   ) => boolean;
   applyHeal: (actor: Fighter, amount: number) => void;
   spawnProjectile: (opts: Omit<Projectile, 'id' | 'prevX' | 'prevY' | 'hasHit' | 'trailTimer'>) => void;

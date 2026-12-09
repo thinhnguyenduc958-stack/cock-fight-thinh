@@ -1,8 +1,10 @@
-import {ArrowLeft, Check, Lock, Sparkles} from 'lucide-react';
+import {useState} from 'react';
+import {ArrowLeft, Check, Info, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTERS} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
-import {PlayerProgress, RoosterId} from '../types/game';
+import {PlayerProgress, RoosterDefinition, RoosterId} from '../types/game';
+import {HeroInfoModal} from './HeroInfoModal';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon} from './SkillIcon';
 import {StatBars} from './StatBars';
@@ -22,6 +24,7 @@ export function RoosterSelectScreen({
   onBack,
   onStartBattle,
 }: RoosterSelectScreenProps) {
+  const [infoRooster, setInfoRooster] = useState<RoosterDefinition | null>(null);
   const activeId = progress.selectedRoosterId;
   const activeRooster = ROOSTERS.find((r) => r.id === activeId) || ROOSTERS[0];
 
@@ -35,7 +38,7 @@ export function RoosterSelectScreen({
             soundEngine.playClick();
             onBack();
           }}
-          className="w-11 h-11 rounded-xl bg-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5"
+          className="w-11 h-11 rounded-xl bg-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center active:translate-y-0.5 cursor-pointer"
           aria-label="Quay lại"
         >
           <ArrowLeft className="w-5 h-5" />
@@ -52,11 +55,29 @@ export function RoosterSelectScreen({
         <section className="rounded-3xl bg-[#FFFBEB] border-2 border-stone-900 shadow-[0_4px_0_#1c1917] p-4">
           <div className="flex items-center gap-3.5 mb-3">
             <div className="w-24 h-24 rounded-2xl bg-amber-100 border-2 border-amber-300 flex items-center justify-center shrink-0">
-              <RoosterPreview rooster={activeRooster} size={86} animate={true} />
+              <RoosterPreview
+                rooster={activeRooster}
+                skinId={progress.equippedSkins?.[activeRooster.id]}
+                size={86}
+                animate={true}
+              />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-xs font-bold text-orange-700">
-                {activeRooster.element} · {activeRooster.title}
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-orange-700 truncate">
+                  {activeRooster.element} · {activeRooster.title}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setInfoRooster(activeRooster);
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-400 text-[11px] font-extrabold flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Chi tiết Chiến Kê</span>
+                </button>
               </div>
               <h2 className="font-display text-2xl font-extrabold text-stone-900 truncate">
                 {activeRooster.name}
@@ -100,15 +121,29 @@ export function RoosterSelectScreen({
             return (
               <div
                 key={rooster.id}
-                className={`rounded-2xl border-2 p-3 flex flex-col items-center text-center transition-all ${
+                className={`relative rounded-2xl border-2 p-3 flex flex-col items-center text-center transition-all ${
                   isSelected
                     ? 'bg-orange-100 border-stone-900 shadow-[0_3px_0_#1c1917]'
                     : 'bg-white border-amber-300'
                 }`}
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setInfoRooster(rooster);
+                  }}
+                  title={`Chi tiết ${rooster.name}`}
+                  aria-label={`Chi tiết ${rooster.name}`}
+                  className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 border border-sky-300 flex items-center justify-center cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                </button>
+
                 <div className="relative">
                   <RoosterPreview
                     rooster={rooster}
+                    skinId={progress.equippedSkins?.[rooster.id]}
                     size={72}
                     animate={isSelected}
                     locked={!isUnlocked}
@@ -126,7 +161,7 @@ export function RoosterSelectScreen({
                   {rooster.name}
                 </div>
                 <div className="text-[11px] font-semibold text-stone-500 mb-2">
-                  {rooster.element}
+                  {rooster.roleLabel}
                 </div>
 
                 {isUnlocked ? (
@@ -136,7 +171,7 @@ export function RoosterSelectScreen({
                       soundEngine.playClick();
                       onSelectRooster(rooster.id);
                     }}
-                    className={`w-full py-2 px-3 rounded-xl text-xs font-extrabold border-2 flex items-center justify-center gap-1 ${
+                    className={`w-full py-2 px-3 rounded-xl text-xs font-extrabold border-2 flex items-center justify-center gap-1 cursor-pointer ${
                       isSelected
                         ? 'bg-emerald-500 text-white border-stone-900'
                         : 'bg-amber-300 text-stone-900 border-stone-900 hover:bg-amber-400'
@@ -158,7 +193,7 @@ export function RoosterSelectScreen({
                     }}
                     className={`w-full py-2 px-3 rounded-xl text-xs font-extrabold border-2 tabular-nums ${
                       canAfford
-                        ? 'bg-amber-400 text-stone-900 border-stone-900'
+                        ? 'bg-amber-400 text-stone-900 border-stone-900 cursor-pointer'
                         : 'bg-stone-200 text-stone-400 border-stone-300 cursor-not-allowed'
                     }`}
                   >
@@ -180,11 +215,18 @@ export function RoosterSelectScreen({
             soundEngine.playClick();
             onStartBattle();
           }}
-          className="w-full py-3 rounded-2xl bg-emerald-500 text-white font-display text-lg font-extrabold border-2 border-stone-900 shadow-[0_3px_0_#1c1917] active:translate-y-0.5"
+          className="w-full py-3 rounded-2xl bg-emerald-500 text-white font-display text-lg font-extrabold border-2 border-stone-900 shadow-[0_3px_0_#1c1917] active:translate-y-0.5 cursor-pointer"
         >
           Vào Đấu Trường Với {activeRooster.name}
         </button>
       </footer>
+
+      <HeroInfoModal
+        open={Boolean(infoRooster)}
+        rooster={infoRooster}
+        skinId={infoRooster ? progress.equippedSkins?.[infoRooster.id] : 'default'}
+        onClose={() => setInfoRooster(null)}
+      />
     </div>
   );
 }

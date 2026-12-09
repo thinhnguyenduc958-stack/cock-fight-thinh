@@ -2,12 +2,12 @@ import {
   spawnFloatingText,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   spawnTrailNode,
   triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const SHADOW_SKILLS: CharacterSkillModule = {
@@ -18,15 +18,15 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Ảnh Trảo',
-      shortDesc: 'Trảo bóng tối chí mạng cao',
-      description: 'Vung trảo hắc ảnh sắc lẹm, tăng cơ hội chí mạng khi xuất kích từ trạng thái tàng hình.',
+      shortDesc: 'Đột kích hắc ảnh chí mạng & +14 nội năng',
+      description: 'Lao vung trảo hắc ảnh sắc lẹm (chắc chắn chí mạng khi tàng hình) và hồi +14 nội năng.',
       archetype: 'melee',
       iconId: 'claw_shadow',
       energyCost: 0,
-      energyGainOnHit: 10,
-      cooldown: 0.4,
+      energyGainOnHit: 14,
+      cooldown: 2.9,
       telegraphDuration: 0.06,
-      damageMultiplier: 1.0,
+      damageMultiplier: 1.35,
       accentColor: '#A855F7',
       secondaryColor: '#EC4899',
     },
@@ -129,25 +129,17 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Ảnh Trảo
-        if (dist < 180) actor.angle = aimAngle;
-        actor.attackWindup = 0.05;
-        actor.attackActive = 0.14;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 145;
-        actor.vy += Math.sin(actor.angle) * 145;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 26,
-          y: actor.y + Math.sin(actor.angle) * 26,
-          angle: actor.angle,
-          radius: 64,
-          color: '#A855F7',
+        // J: Ảnh Trảo (Skill 1 shadow ambush strike)
+        triggerSkill1LungeStrike(ctx, {
+          reach: 114,
+          lungeImpulse: 235,
+          knockback: 225,
+          slashColor: '#A855F7',
           coreColor: '#FBCFE8',
-          life: 0.16,
-          arcSpan: Math.PI * 0.88,
-          thickness: 10,
+          particleKind: 'shard',
+          sfx: 'attack_shadow',
+          forceCrit: actor.stealthTimer > 0,
         });
-        ctx.playSkillSfx('attack_shadow');
         break;
       }
       case 1: {
@@ -231,7 +223,8 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
           payloadKind: 'SHADOW_SPEAR_FIRE',
           damage: baseDmg,
           knockback: 280,
-          stunDuration: 0.55,
+          stunDuration: 0.25,
+          rootDuration: 0.75,
           followOwner: true,
           trackTarget: false,
           extraCount: 0,

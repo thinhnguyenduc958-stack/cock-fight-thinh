@@ -9,9 +9,10 @@ export type ScreenId =
   | 'COLLECTION'
   | 'MISSIONS'
   | 'HOW_TO_PLAY'
-  | 'SETTINGS';
+  | 'SETTINGS'
+  | 'ONLINE_LOBBY';
 
-export type GameMode = 'AI' | 'LOCAL_2P';
+export type GameMode = 'AI' | 'LOCAL_2P' | 'ONLINE';
 
 export type AIDifficulty = 'EASY' | 'NORMAL' | 'HARD';
 
@@ -170,10 +171,28 @@ export type FighterAnimState =
   | 'idle'
   | 'run'
   | 'attack'
+  | 'dodge'
   | 'skill'
   | 'hit'
+  | 'knockback'
+  | 'knockdown'
   | 'victory'
   | 'defeat';
+
+export type HeroRole =
+  | 'Fighter'
+  | 'Assassin'
+  | 'Tank'
+  | 'Mage'
+  | 'Marksman'
+  | 'Support';
+
+export interface HeroPassiveDef {
+  id: string;
+  name: string;
+  description: string;
+  accentColor: string;
+}
 
 export interface RoosterStats {
   power: number;
@@ -213,8 +232,14 @@ export interface RoosterDefinition {
   id: RoosterId;
   name: string;
   title: string;
+  role: HeroRole;
+  roleLabel: string;
   element: string;
   lore: string;
+  strengths: string[];
+  weaknesses: string[];
+  signatureCombo: string;
+  passive: HeroPassiveDef;
   unlockCost: number;
   palette: RoosterPalette;
   combStyle: 'flame' | 'lightning' | 'horned' | 'crest' | 'crescent' | 'crown';
@@ -264,6 +289,8 @@ export interface DailyMissionProgress {
   hitsLanded: number;
   skillsUsed: number;
   dodgesDone: number;
+  bossSlain: number;
+  runesCollected: number;
   claimedIds: string[];
 }
 
@@ -275,6 +302,9 @@ export interface CareerStats {
   totalDodges: number;
   maxComboEver: number;
   flawlessWins: number;
+  bossSlainTotal: number;
+  runesCollectedTotal: number;
+  onlineWins: number;
   claimedAchievements: string[];
 }
 
@@ -316,6 +346,8 @@ export interface PlayerProgress {
   selectedAIDifficulty?: AIDifficulty;
   selectedMapId: ArenaMapId;
   unlockedRoosters: RoosterId[];
+  unlockedSkins?: Record<RoosterId, string[]>;
+  equippedSkins?: Record<RoosterId, string>;
   upgrades: Record<RoosterId, RoosterUpgrades>;
   skillTrees: Record<RoosterId, RoosterSkillTree>;
   unlockedSkills: Record<RoosterId, CombatSkillId[]>;
@@ -334,7 +366,14 @@ export interface MissionDef {
   target: number;
   rewardCoins: number;
   rewardXp: number;
-  metric: 'matchesPlayed' | 'matchesWon' | 'hitsLanded' | 'skillsUsed' | 'dodgesDone';
+  metric:
+    | 'matchesPlayed'
+    | 'matchesWon'
+    | 'hitsLanded'
+    | 'skillsUsed'
+    | 'dodgesDone'
+    | 'bossSlain'
+    | 'runesCollected';
 }
 
 export interface AchievementDef {
@@ -360,6 +399,128 @@ export interface SkillSlotRuntime {
   level: number;
 }
 
+export type EquipmentCategory =
+  | 'all'
+  | 'attack'
+  | 'defense'
+  | 'speed'
+  | 'lifesteal'
+  | 'special';
+
+export type BuildArchetypeId =
+  | 'assassin'
+  | 'fighter'
+  | 'tank'
+  | 'swift'
+  | 'sustain';
+
+export type EquipmentIconId =
+  | 'kiem_cuong_phong'
+  | 'riu_hoa_long'
+  | 'thuong_xuyen_giap'
+  | 'song_dao_toc_chien'
+  | 'cung_sam_set'
+  | 'giap_thien_thach'
+  | 'khien_ho_menh'
+  | 'ao_choang_bat_diet'
+  | 'giap_gai'
+  | 'mu_khang_phep'
+  | 'giay_cuong_phong'
+  | 'giay_than_toc'
+  | 'giay_anh_bo'
+  | 'huyet_kiem'
+  | 'luoi_hai_linh_hon'
+  | 'dong_ho_ma_thuat'
+  | 'qua_cau_nang_luong'
+  | 'ngoc_chi_mang'
+  | 'linh_thach_huy_diet'
+  | 'phuong_hoang_tai_sinh';
+
+export interface EquipmentStats {
+  attack?: number;
+  hp?: number;
+  armor?: number;
+  energy?: number;
+  energyRegen?: number;
+  moveSpeedPct?: number;
+  attackSpeedPct?: number;
+  critPct?: number;
+  armorPenPct?: number;
+  lifestealPct?: number;
+  cdrPct?: number;
+  damageReductionPct?: number;
+  skillDamagePct?: number;
+  flatSkillDamage?: number;
+  magicResistPct?: number;
+  reflectPct?: number;
+}
+
+export interface EquipmentDef {
+  id: EquipmentIconId;
+  name: string;
+  category: Exclude<EquipmentCategory, 'all'>;
+  price: number;
+  tier: 1 | 2 | 3;
+  accentColor: string;
+  stats: EquipmentStats;
+  passiveName?: string;
+  passiveDesc?: string;
+  description: string;
+  statBadges: string[];
+}
+
+export interface EquippedItemEntry {
+  itemId: EquipmentIconId;
+  boughtAtSec: number;
+  purchasePrice: number;
+}
+
+export interface SuggestedBuildDef {
+  id: BuildArchetypeId;
+  name: string;
+  roleLabel: string;
+  summary: string;
+  accentColor: string;
+  itemIds: [
+    EquipmentIconId,
+    EquipmentIconId,
+    EquipmentIconId,
+    EquipmentIconId,
+    EquipmentIconId,
+    EquipmentIconId,
+  ];
+}
+
+export interface BaseCombatStats {
+  attackDamage: number;
+  maxHp: number;
+  armor: number;
+  moveSpeed: number;
+  damageReduction: number;
+  energyRegen: number;
+  maxEnergy: number;
+  critChance: number;
+}
+
+export interface ComputedCombatStats {
+  attackDamage: number;
+  maxHp: number;
+  armor: number;
+  moveSpeed: number;
+  damageReduction: number;
+  energyRegen: number;
+  maxEnergy: number;
+  critChance: number;
+  attackSpeedBonus: number;
+  armorPenetration: number;
+  lifesteal: number;
+  cooldownReduction: number;
+  skillDamageBonus: number;
+  flatSkillDamage: number;
+  magicResist: number;
+  reflectRatio: number;
+}
+
 export interface Fighter {
   id: 'player' | 'enemy';
   rooster: RoosterDefinition;
@@ -377,13 +538,40 @@ export interface Fighter {
   maxHp: number;
   energy: number;
   maxEnergy: number;
-  computedStats: {
-    attackDamage: number;
-    moveSpeed: number;
-    damageReduction: number;
-    energyRegen: number;
-    critChance: number;
-  };
+  baseCombatStats: BaseCombatStats;
+  computedStats: ComputedCombatStats;
+
+  // In-Match MOBA Level (Lv 1-15), EXP & Skill Points
+  matchLevel: number;
+  matchExp: number;
+  matchExpToNext: number;
+  skillPoints: number;
+
+  // Gold & 6-slot MOBA Equipment Inventory
+  gold: number;
+  goldEarnedTotal: number;
+  goldRemainder: number;
+  passiveGoldTimer: number;
+  dodgeGoldCooldown: number;
+  achievedMilestones: string[];
+  inventory: EquippedItemEntry[];
+
+  // Equipment passive runtime cooldowns
+  immortalShieldCooldown: number;
+  phoenixReviveCooldown: number;
+  lightningProcCooldown: number;
+  soulHarvestCooldown: number;
+  reflectCooldown: number;
+  invulnerableTimer: number;
+  lastPurchasedItemName: string;
+  lastPurchasedBannerTimer: number;
+
+  // Hero Passive runtime state
+  passiveStacks: number;
+  passiveCharge: number;
+  passiveTimer: number;
+  passiveActiveTimer: number;
+
   // Combat & anti-burst scaling
   recentDamageTaken: number;
   comboDecayTimer: number;
@@ -392,6 +580,9 @@ export interface Fighter {
   attackWindup: number;
   attackActive: number;
   attackHasHit: boolean;
+  normalAttackStep: number; // 0, 1, 2, 3 -> 4-hit combo chain (NO cooldown)
+  normalComboResetTimer: number;
+  normalAttackCycleDuration: number;
   comboCount: number;
   comboResetTimer: number;
   lastComboAction: string | null;
@@ -401,11 +592,14 @@ export interface Fighter {
   dodgeCooldown: number;
   dodgeCooldownMax: number;
   dodgeTimer: number;
+  dodgeInvulnTimer: number;
+  dodgeCounterTimer: number;
   dodgeDirX: number;
   dodgeDirY: number;
 
   // 6 Character-Specific Skills (J, K, L, U, I, O)
   skills: SkillSlotRuntime[];
+  skillBaseCooldowns: number[];
   skillAnimTimer: number;
   activeSkillSlot: number | null;
   activeSkillName: string;
@@ -449,7 +643,18 @@ export interface Fighter {
   shieldHitAngle: number;
   speedBoostTimer: number;
   slowTimer: number;
+  rootTimer: number;
+  knockupTimer: number;
+  knockupZ: number;
+  knockupVz: number;
+  knockbackTimer: number;
+  ccDiminishTimer: number;
+  ccChainCount: number;
+  ccImmuneTimer: number;
   stealthTimer: number;
+  inBush: boolean;
+  bossBuffTimer: number;
+  skinId?: string;
   hitFlashTimer: number;
   hitFlashColor: string;
   recoilX: number;
@@ -462,6 +667,7 @@ export interface Fighter {
   // AI specific (strictly reads visible world state with realistic reaction delay)
   aiState: AIState;
   aiDecisionTimer: number;
+  aiShopTimer: number;
   aiStrafeDir: number;
   aiPatrolAngle: number;
   aiThreatSeenTimer: number;
@@ -502,6 +708,8 @@ export interface Projectile {
   hasHit: boolean;
   stunDuration: number;
   slowDuration: number;
+  rootDuration?: number;
+  knockupDuration?: number;
   explodeRadius: number;
   trailTimer: number;
 }
@@ -537,6 +745,8 @@ export interface HazardZone {
   pullForce: number;
   slowDuration: number;
   stunDuration: number;
+  rootDuration?: number;
+  knockupDuration?: number;
   color: string;
   secondaryColor: string;
 }
@@ -561,6 +771,8 @@ export interface TelegraphEffect {
   damage: number;
   knockback: number;
   stunDuration: number;
+  rootDuration?: number;
+  knockupDuration?: number;
   followOwner: boolean;
   trackTarget: boolean;
   extraCount: number;
@@ -704,6 +916,47 @@ export interface CameraState {
   zoomTimer: number;
 }
 
+export type RuneKind = 'heal' | 'fury' | 'haste' | 'gold';
+
+export interface ArenaRune {
+  id: number;
+  kind: RuneKind;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface ArenaObstacle {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'pillar' | 'bush' | 'frost_pad' | 'storm_node';
+}
+
+export interface ArenaBoss {
+  active: boolean;
+  name: string;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  angle: number;
+  attackCooldown: number;
+  telegraphTimer: number;
+  telegraphMaxTimer: number;
+  telegraphX: number;
+  telegraphY: number;
+  hitFlashTimer: number;
+  walkCycle: number;
+  lastAttackerId: 'player' | 'enemy' | null;
+}
+
 export interface MatchStats {
   damageDealt: number;
   damageTaken: number;
@@ -711,11 +964,17 @@ export interface MatchStats {
   dodgesDone: number;
   skillsUsed: number;
   maxCombo: number;
+  perfectDodges: number;
+  bossSlain: number;
+  runesCollected: number;
   p2DamageDealt: number;
   p2HitsLanded: number;
   p2DodgesDone: number;
   p2SkillsUsed: number;
   p2MaxCombo: number;
+  p2PerfectDodges: number;
+  p2BossSlain: number;
+  p2RunesCollected: number;
   durationSec: number;
 }
 
@@ -726,6 +985,12 @@ export interface MatchResult {
   aiDifficulty?: AIDifficulty;
   playerHpPercent: number;
   p2HpPercent?: number;
+  playerLevel?: number;
+  p2Level?: number;
+  playerGoldEarned?: number;
+  p2GoldEarned?: number;
+  playerInventory?: EquippedItemEntry[];
+  p2Inventory?: EquippedItemEntry[];
   coinsEarned: number;
   xpEarned: number;
   leveledUp: boolean;

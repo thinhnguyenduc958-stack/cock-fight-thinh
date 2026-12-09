@@ -3,7 +3,9 @@ import {
   BookOpen,
   Coins,
   Download,
+  Globe,
   HelpCircle,
+  Info,
   ListChecks,
   MapPin,
   Monitor,
@@ -34,6 +36,7 @@ import {
   ScreenId,
 } from '../types/game';
 import {DownloadModal} from './DownloadModal';
+import {HeroInfoModal} from './HeroInfoModal';
 import {ProfileModal} from './ProfileModal';
 import {RoosterPreview} from './RoosterPreview';
 
@@ -74,9 +77,11 @@ export function MainMenu({
 }: MainMenuProps) {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showHeroInfoModal, setShowHeroInfoModal] = useState(false);
   const {isInstallable, isInstalled, platform, isEmbedded, triggerInstall} = usePWAInstall();
 
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
+  const selectedSkinId = progress.equippedSkins?.[selectedRooster.id] || 'default';
   const selectedTier =
     ARENA_TIERS.find((t) => t.id === progress.selectedTierId) || ARENA_TIERS[0];
   const selectedAIDifficulty = progress.selectedAIDifficulty || 'NORMAL';
@@ -335,11 +340,16 @@ export function MainMenu({
               {/* Active Fighter Showcase */}
               <div className="rounded-2xl bg-white/85 border-2 border-stone-900 p-4 flex items-center gap-4">
                 <div className="w-28 h-28 rounded-2xl bg-gradient-to-br from-amber-100 to-orange-200 border-2 border-stone-900 flex items-center justify-center shrink-0 shadow-inner">
-                  <RoosterPreview rooster={selectedRooster} size={102} animate={true} />
+                  <RoosterPreview
+                    rooster={selectedRooster}
+                    skinId={selectedSkinId}
+                    size={102}
+                    animate={true}
+                  />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-extrabold text-orange-700">
-                    {selectedRooster.element} · {selectedRooster.title}
+                    {selectedRooster.roleLabel} · {selectedRooster.element}
                   </div>
                   <h2 className="font-display text-2xl font-extrabold text-stone-900 truncate">
                     {selectedRooster.name}
@@ -354,7 +364,7 @@ export function MainMenu({
                         soundEngine.playClick();
                         onNavigate('ROOSTER_SELECT');
                       }}
-                      className="text-xs font-extrabold text-sky-700 hover:text-sky-900 underline underline-offset-2"
+                      className="text-xs font-extrabold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
                     >
                       Đổi chiến kê →
                     </button>
@@ -362,9 +372,20 @@ export function MainMenu({
                       type="button"
                       onClick={() => {
                         soundEngine.playClick();
+                        setShowHeroInfoModal(true);
+                      }}
+                      className="text-xs font-extrabold text-amber-800 hover:text-amber-950 inline-flex items-center gap-1 underline underline-offset-2 cursor-pointer"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                      <span>Chi tiết Chiến Kê</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
                         onNavigate('HOW_TO_PLAY');
                       }}
-                      className="text-xs font-extrabold text-violet-700 hover:text-violet-900 underline underline-offset-2"
+                      className="text-xs font-extrabold text-violet-700 hover:text-violet-900 underline underline-offset-2 cursor-pointer"
                     >
                       Xem phím WASD + J K L U I O →
                     </button>
@@ -457,7 +478,7 @@ export function MainMenu({
               </div>
 
               {/* Dominant Focal PLAY / MODE SELECT Actions */}
-              <div className="grid grid-cols-[1.35fr_1fr] gap-2.5">
+              <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -465,11 +486,11 @@ export function MainMenu({
                     soundEngine.playClick();
                     handlePrimaryPlay();
                   }}
-                  className="py-3.5 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all whitespace-nowrap"
+                  className="py-3.5 px-3 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-white font-display text-xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-1.5 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#1c1917] transition-all whitespace-nowrap cursor-pointer"
                 >
-                  <Swords className="w-6 h-6 shrink-0" />
+                  <Swords className="w-5 h-5 shrink-0" />
                   <span>CHỌN CHẾ ĐỘ</span>
-                  <Play className="w-5 h-5 fill-current shrink-0" />
+                  <Play className="w-4.5 h-4.5 fill-current shrink-0" />
                 </button>
 
                 <button
@@ -483,10 +504,23 @@ export function MainMenu({
                       handlePrimaryPlay();
                     }
                   }}
-                  className="py-3.5 px-4 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-display text-lg font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 transition-all whitespace-nowrap"
+                  className="py-3.5 px-3 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-1.5 hover:-translate-y-0.5 active:translate-y-1 transition-all whitespace-nowrap cursor-pointer"
                 >
-                  <Users className="w-5 h-5 shrink-0" />
-                  <span>ĐẤU 2 NGƯỜI</span>
+                  <Users className="w-4.5 h-4.5 shrink-0" />
+                  <span>2 NGƯỜI</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playClick();
+                    onNavigate('ONLINE_LOBBY');
+                  }}
+                  className="py-3.5 px-3 rounded-2xl bg-gradient-to-b from-cyan-400 to-teal-600 hover:from-cyan-300 hover:to-teal-500 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-1.5 hover:-translate-y-0.5 active:translate-y-1 transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <Globe className="w-4.5 h-4.5 shrink-0" />
+                  <span>ONLINE PvP</span>
                 </button>
               </div>
             </section>
@@ -610,7 +644,12 @@ export function MainMenu({
           {/* Active Rooster Spotlight */}
           <section className="my-1.5 rounded-3xl bg-[#FFFBEB] border-3 border-stone-900 shadow-[0_4px_0_#000] p-3 flex items-center gap-3">
             <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-amber-100 to-orange-100 border-2 border-amber-300 flex items-center justify-center shrink-0">
-              <RoosterPreview rooster={selectedRooster} size={74} animate={true} />
+              <RoosterPreview
+                rooster={selectedRooster}
+                skinId={selectedSkinId}
+                size={74}
+                animate={true}
+              />
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-[11px] font-bold text-orange-700">
@@ -627,16 +666,29 @@ export function MainMenu({
                     .join(' · ')}
                 </strong>
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onNavigate('ROOSTER_SELECT');
-                }}
-                className="mt-1 inline-flex items-center gap-1 text-xs font-extrabold text-sky-700"
-              >
-                <span>CHARACTER SELECTION →</span>
-              </button>
+              <div className="mt-1 flex items-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onNavigate('ROOSTER_SELECT');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-extrabold text-sky-700 cursor-pointer"
+                >
+                  <span>Đổi Gà →</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setShowHeroInfoModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-800 cursor-pointer"
+                >
+                  <Info className="w-3 h-3" />
+                  <span>Chi tiết</span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -746,8 +798,8 @@ export function MainMenu({
             </div>
           </section>
 
-          {/* Dominant Mode Select + Play CTA */}
-          <div className="pt-1 pb-1">
+          {/* Dominant Mode Select + Online CTA */}
+          <div className="pt-1 pb-1 grid grid-cols-[1.4fr_1fr] gap-2">
             <button
               type="button"
               onClick={() => {
@@ -755,11 +807,23 @@ export function MainMenu({
                 soundEngine.playClick();
                 handlePrimaryPlay();
               }}
-              className="w-full py-3 px-6 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white font-display text-2xl font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-2.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all"
+              className="w-full py-3 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white font-display text-lg font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-1.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all whitespace-nowrap"
             >
-              <Swords className="w-7 h-7" />
-              <span>CHỌN CHẾ ĐỘ ĐẤU</span>
-              <Play className="w-6 h-6 fill-current" />
+              <Swords className="w-5 h-5 shrink-0" />
+              <span>CHỌN CHẾ ĐỘ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playClick();
+                onNavigate('ONLINE_LOBBY');
+              }}
+              className="w-full py-3 px-3 rounded-2xl bg-gradient-to-b from-cyan-400 to-teal-600 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-1.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all whitespace-nowrap"
+            >
+              <Globe className="w-4.5 h-4.5 shrink-0" />
+              <span>ONLINE</span>
             </button>
           </div>
         </main>
@@ -843,6 +907,14 @@ export function MainMenu({
         }}
         onRenameProfile={onRenameProfile}
         onDeleteProfile={onDeleteProfile}
+      />
+
+      {/* Detailed Hero Guide Modal */}
+      <HeroInfoModal
+        open={showHeroInfoModal}
+        rooster={selectedRooster}
+        skinId={selectedSkinId}
+        onClose={() => setShowHeroInfoModal(false)}
       />
     </div>
   );

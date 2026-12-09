@@ -27,8 +27,7 @@ export class AIController {
     const defs = getRoosterSkills(ai.rooster.id);
 
     if (diffId === 'EASY') {
-      // Easy AI mostly pokes slowly with J or occasional K/L
-      if (dist <= 92 && canActivateSkill(ai, 0) && Math.random() < 0.52) {
+      if (dist <= 110 && canActivateSkill(ai, 0) && Math.random() < 0.45) {
         return 0;
       }
       if (canActivateSkill(ai, 1) && dist >= 100 && dist <= 310 && Math.random() < 0.28) {
@@ -80,12 +79,17 @@ export class AIController {
       return 1;
     }
 
+    // Signature Skill 1 lunge (slot 0 / J)
+    if (canActivateSkill(ai, 0) && dist <= 116) {
+      return 0;
+    }
+
     return null;
   }
 
   private planHardCombo(ai: Fighter, dist: number): void {
     if (ai.aiComboQueue.length > 0) return;
-    if (dist <= 95 && canActivateSkill(ai, 0) && canActivateSkill(ai, 1)) {
+    if (dist <= 112 && canActivateSkill(ai, 0) && canActivateSkill(ai, 1)) {
       ai.aiComboQueue.push(0, 1); // J -> K
     } else if (dist >= 105 && dist <= 230 && canActivateSkill(ai, 2) && canActivateSkill(ai, 4)) {
       ai.aiComboQueue.push(2, 4); // L gap-close -> I zone/cone
@@ -98,6 +102,7 @@ export class AIController {
     out.moveX = 0;
     out.moveY = 0;
     out.attackQueued = false;
+    out.normalAttackHeld = false;
     out.dodgeQueued = false;
     out.skillSlotsQueued.length = 0;
 
@@ -105,7 +110,7 @@ export class AIController {
     const player = world.player;
     const diff = AI_DIFFICULTY_MAP[this.difficulty] || AI_DIFFICULTY_MAP.NORMAL;
 
-    if (ai.stunTimer > 0 || ai.dashTimer > 0 || ai.castLockTimer > 0) {
+    if (ai.stunTimer > 0 || ai.knockupTimer > 0 || ai.dashTimer > 0 || ai.castLockTimer > 0) {
       return;
     }
 
@@ -116,7 +121,14 @@ export class AIController {
     const dirY = dy / dist;
 
     // 1. Visible world threat detection ONLY (no reading player keyboard input!)
+    const bossThreat =
+      world.boss.active &&
+      world.boss.telegraphTimer > 0 &&
+      world.boss.telegraphTimer < 0.36 &&
+      Math.hypot(world.boss.telegraphX - ai.x, world.boss.telegraphY - ai.y) <= 130;
+
     const visibleThreat =
+      bossThreat ||
       ((player.attackWindup > 0 || player.dashTimer > 0 || player.skillAnimTimer > 0.14) &&
         dist < 155) ||
       world.telegraphs.some(
@@ -132,12 +144,15 @@ export class AIController {
       ai.aiThreatSeenTimer = Math.max(0, ai.aiThreatSeenTimer - dt * 2.5);
     }
 
-    // Enforce human-like reaction delay before dodging visible threat
+    // Enforce human-like reaction delay + fair AI dodge interval (never spams infinite dodges)
+    const dodgePaceGate =
+      this.difficulty === 'HARD' ? 1.6 : this.difficulty === 'NORMAL' ? 1.05 : 0.25;
     if (
       visibleThreat &&
       ai.aiThreatSeenTimer >= diff.reactionDelaySec &&
-      ai.dodgeCooldown <= 0 &&
-      ai.dodgeTimer <= 0
+      ai.dodgeGoldCooldown <= dodgePaceGate &&
+      ai.dodgeTimer <= 0 &&
+      ai.rootTimer <= 0
     ) {
       if (Math.random() < diff.dodgeChance) {
         ai.aiState = 'DODGE';
@@ -148,7 +163,6 @@ export class AIController {
         out.moveY = perpY - dirY * 0.35;
         out.dodgeQueued = true;
 
-        // Hard AI plans a counter-attack after a clean dodge
         if (this.difficulty === 'HARD' && Math.random() < diff.comboChance) {
           if (canActivateSkill(ai, 2)) ai.aiComboQueue.push(2);
           else if (canActivateSkill(ai, 1)) ai.aiComboQueue.push(1);
@@ -156,7 +170,6 @@ export class AIController {
         ai.aiDecisionTimer = diff.decisionIntervalMin;
         return;
       }
-      // Reset timer so it doesn't roll every frame on a failed check
       ai.aiThreatSeenTimer = diff.reactionDelaySec * 0.35;
     }
 
@@ -168,6 +181,47 @@ export class AIController {
         out.moveX = dirX * 0.5;
         out.moveY = dirY * 0.5;
         return;
+      }
+    }
+
+    // Objective Priority for NORMAL / HARD: Collect nearby valuable Runes or contest Neutral Boss
+    if (this.difficulty !== 'EASY' && dist > 118) {
+      let bestRuneDist = 230;
+      let targetRune = null;
+      for (const r of world.runes) {
+        const rd = Math.hypot(r.x - ai.x, r.y - ai.y);
+        const priorityBonus = r.kind === 'heal' && ai.hp < ai.maxHp * 0.65 ? -75 : 0;
+        if (rd + priorityBonus < bestRuneDist) {
+          bestRuneDist = rd + priorityBonus;
+          targetRune = r;
+        }
+      }
+      if (targetRune) {
+        const rdx = targetRune.x - ai.x;
+        const rdy = targetRune.y - ai.y;
+        const rlen = Math.hypot(rdx, rdy) || 1;
+        out.moveX = rdx / rlen;
+        out.moveY = rdy / rlen;
+        return;
+      }
+
+      if (world.boss.active && world.boss.telegraphTimer <= 0) {
+        const bDist = Math.hypot(world.boss.x - ai.x, world.boss.y - ai.y);
+        const bossLow = world.boss.hp < world.boss.maxHp * 0.38;
+        if ((bDist < 220 && dist > 145) || (bossLow && this.difficulty === 'HARD' && bDist < 260)) {
+          const bdx = world.boss.x - ai.x;
+          const bdy = world.boss.y - ai.y;
+          const blen = Math.hypot(bdx, bdy) || 1;
+          out.moveX = bdx / blen;
+          out.moveY = bdy / blen;
+          if (bDist <= 98) {
+            out.normalAttackHeld = true;
+            if (bossLow && canActivateSkill(ai, 0)) {
+              out.skillSlotsQueued.push(0);
+            }
+          }
+          return;
+        }
       }
     }
 
@@ -199,7 +253,7 @@ export class AIController {
         dist < 175
       ) {
         ai.aiState = 'RETREAT';
-      } else if (dist <= 92 && canActivateSkill(ai, 0) && Math.random() < (this.difficulty === 'EASY' ? 0.55 : 0.92)) {
+      } else if (dist <= 104 && Math.random() < (this.difficulty === 'EASY' ? 0.6 : 0.92)) {
         ai.aiState = 'ATTACK';
       } else if (
         (this.difficulty === 'EASY' && dist > 165 && Math.random() < 0.42) ||
@@ -226,8 +280,13 @@ export class AIController {
         return;
       }
       case 'ATTACK': {
-        if (canActivateSkill(ai, 0)) {
-          out.attackQueued = true;
+        if (dist <= 104) {
+          if (this.difficulty === 'EASY') {
+            out.attackQueued = Math.random() < 0.35;
+          } else {
+            out.normalAttackHeld = true;
+            out.attackQueued = true;
+          }
         }
         if (Math.random() < diff.aggression) {
           out.moveX = dirX * 0.55;
@@ -265,21 +324,20 @@ export class AIController {
         if (this.difficulty === 'EASY') {
           out.moveX = dirX * 0.78 + toCenterX * 0.25;
           out.moveY = dirY * 0.78 + toCenterY * 0.25;
-          if (dist <= 86 && canActivateSkill(ai, 0) && ai.aiDecisionTimer < 0.2) {
+          if (dist <= 94 && ai.aiDecisionTimer < 0.2) {
             out.attackQueued = true;
           }
           return;
         }
 
-        // Normal & Hard maintain smart tactical spacing & strafe
-        const preferredMin = this.difficulty === 'HARD' ? 76 : 68;
+        const preferredMin = this.difficulty === 'HARD' ? 74 : 66;
         const strafeWeight = dist < 145 ? 0.64 : 0.26;
         const radialWeight = dist < preferredMin ? -0.25 : 1;
         const mx = dirX * radialWeight + -dirY * ai.aiStrafeDir * strafeWeight + toCenterX * 0.4;
         const my = dirY * radialWeight + dirX * ai.aiStrafeDir * strafeWeight + toCenterY * 0.4;
         const mlen = Math.hypot(mx, my) || 1;
-        if (dist <= 92 && canActivateSkill(ai, 0)) {
-          out.attackQueued = true;
+        if (dist <= 102) {
+          out.normalAttackHeld = true;
         }
         out.moveX = mx / mlen;
         out.moveY = my / mlen;

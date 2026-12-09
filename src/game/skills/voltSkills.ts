@@ -3,12 +3,12 @@ import {
   spawnLightningBolt,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   spawnTrailNode,
   triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const VOLT_SKILLS: CharacterSkillModule = {
@@ -19,15 +19,15 @@ export const VOLT_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Điện Trảo',
-      shortDesc: 'Đánh điện tốc độ cao, tích nội năng',
-      description: 'Tung cú mổ chớp giật tốc độ cao, tích +10 nội năng mỗi lần đánh trúng.',
+      shortDesc: 'Xung kích sét chớp nhoáng & làm chậm',
+      description: 'Lao chớp vung trảo cao áp gây sát thương, làm chậm nhẹ 0.4s và hồi +14 nội năng.',
       archetype: 'melee',
       iconId: 'claw_volt',
       energyCost: 0,
-      energyGainOnHit: 10,
-      cooldown: 0.39,
+      energyGainOnHit: 14,
+      cooldown: 2.8,
       telegraphDuration: 0.06,
-      damageMultiplier: 0.96,
+      damageMultiplier: 1.32,
       accentColor: '#38BDF8',
       secondaryColor: '#FDE047',
     },
@@ -132,26 +132,17 @@ export const VOLT_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Điện Trảo
-        if (dist < 175) actor.angle = aimAngle;
-        actor.attackWindup = 0.05;
-        actor.attackActive = 0.13;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 145;
-        actor.vy += Math.sin(actor.angle) * 145;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 26,
-          y: actor.y + Math.sin(actor.angle) * 26,
-          angle: actor.angle,
-          radius: 60,
-          color: '#38BDF8',
+        // J: Điện Trảo (Skill 1 blitz claw)
+        triggerSkill1LungeStrike(ctx, {
+          reach: 112,
+          lungeImpulse: 240,
+          knockback: 210,
+          slashColor: '#38BDF8',
           coreColor: '#FFFFFF',
-          life: 0.15,
-          arcSpan: Math.PI * 0.82,
-          thickness: 10,
+          particleKind: 'spark',
+          sfx: 'attack_volt',
+          slowDuration: 0.45,
         });
-        spawnParticles(world, actor.x + Math.cos(actor.angle) * 26, actor.y + Math.sin(actor.angle) * 26, 4, ['#38BDF8', '#FDE047'], 'spark', 70, 175, 3, 6, 0.2, {additive: true});
-        ctx.playSkillSfx('attack_volt');
         break;
       }
       case 1: {
@@ -269,8 +260,9 @@ export const VOLT_SKILLS: CharacterSkillModule = {
           damagePerTick: baseDmg,
           knockback: 70,
           pullForce: 0,
-          slowDuration: 0.8,
-          stunDuration: 0.12,
+          slowDuration: 0.75,
+          stunDuration: 0,
+          rootDuration: 0.32,
           color: '#38BDF8',
           secondaryColor: '#FDE047',
         });

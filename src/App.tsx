@@ -1,5 +1,5 @@
 import React, {Component, useCallback, useEffect, useState} from 'react';
-import {BrowserRouter, Navigate, Route, Routes, useNavigate} from 'react-router-dom';
+import {BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate} from 'react-router-dom';
 import {soundEngine} from './audio/soundEngine';
 import {ArenaScreen} from './components/ArenaScreen';
 import {CollectionScreen} from './components/CollectionScreen';
@@ -8,6 +8,7 @@ import {Local2PSetupScreen} from './components/Local2PSetupScreen';
 import {MainMenu} from './components/MainMenu';
 import {MissionsScreen} from './components/MissionsScreen';
 import {ModeSelectScreen} from './components/ModeSelectScreen';
+import {OnlineLobbyScreen} from './components/OnlineLobbyScreen';
 import {RoosterSelectScreen} from './components/RoosterSelectScreen';
 import {SettingsScreen} from './components/SettingsScreen';
 import {ShopScreen} from './components/ShopScreen';
@@ -17,6 +18,8 @@ import {
   applyMatchOutcome,
   applyXpAndCoins,
   createDefaultCharacterSkillLevels,
+  createDefaultEquippedSkins,
+  createDefaultUnlockedSkins,
   createPlayerProfile,
   DAILY_MISSIONS,
   deletePlayerProfile,
@@ -34,9 +37,11 @@ import {
   switchActivePlayer,
 } from './data/progression';
 import {ARENA_TIERS, ROOSTER_MAP} from './data/roosters';
+import {getSkinById} from './data/skins';
 import {getRoosterSkillById} from './game/skills/registry';
 import {useDeviceLayout} from './hooks/useDeviceLayout';
 import {useOnlineStatus} from './hooks/usePWAInstall';
+import {MatchStartPayload} from './services/multiplayerClient';
 import {
   AIDifficulty,
   ArenaMapId,
@@ -64,6 +69,7 @@ const SCREEN_TO_PATH: Record<ScreenId, string> = {
   MISSIONS: '/missions',
   HOW_TO_PLAY: '/how-to-play',
   SETTINGS: '/settings',
+  ONLINE_LOBBY: '/online',
 };
 
 interface ErrorBoundaryState {
@@ -112,7 +118,9 @@ function AppContent() {
     () => loadProgress().selectedRoosterId || 'pyro'
   );
   const [p2LocalRoosterId, setP2LocalRoosterId] = useState<RoosterId>('volt');
+  const [onlineMatch, setOnlineMatch] = useState<MatchStartPayload | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const {resolvedLayout} = useDeviceLayout(progress.settings.layoutMode);
   const isOnline = useOnlineStatus();
 
@@ -203,6 +211,47 @@ function AppContent() {
       return true;
     },
     [progress, refreshProfiles]
+  );
+
+  const handleUnlockSkin = useCallback(
+    (roosterId: RoosterId, skinId: string): boolean => {
+      if (!progress.unlockedRoosters.includes(roosterId)) return false;
+      const skinDef = getSkinById(roosterId, skinId);
+      const currentOwned = progress.unlockedSkins?.[roosterId] || ['default'];
+      if (currentOwned.includes(skinDef.id) || progress.coins < skinDef.cost) {
+        return false;
+      }
+      const next: PlayerProgress = {
+        ...progress,
+        coins: progress.coins - skinDef.cost,
+        unlockedSkins: {
+          ...createDefaultUnlockedSkins(),
+          ...(progress.unlockedSkins || {}),
+          [roosterId]: [...currentOwned, skinDef.id],
+        },
+      };
+      saveProgress(next);
+      setProgress(next);
+      refreshProfiles();
+      return true;
+    },
+    [progress, refreshProfiles]
+  );
+
+  const handleEquipSkin = useCallback(
+    (roosterId: RoosterId, skinId: string) => {
+      const currentOwned = progress.unlockedSkins?.[roosterId] || ['default'];
+      if (!currentOwned.includes(skinId)) return;
+      updateAndSave((prev) => ({
+        ...prev,
+        equippedSkins: {
+          ...createDefaultEquippedSkins(),
+          ...(prev.equippedSkins || {}),
+          [roosterId]: skinId,
+        },
+      }));
+    },
+    [progress.unlockedSkins, updateAndSave]
   );
 
   const handleUpgradeStat = useCallback(
@@ -481,6 +530,7 @@ function AppContent() {
     ARENA_TIERS.find((t) => t.id === progress.selectedTierId) || ARENA_TIERS[0];
 
   const isDesktop = resolvedLayout === 'desktop';
+  const isPlayRoute = location.pathname === '/play';
 
   const wrapPanel = (child: React.ReactNode) => {
     if (!isDesktop) return child;
@@ -496,14 +546,14 @@ function AppContent() {
   return (
     <div
       className={`w-full h-[100dvh] overflow-hidden ${
-        isDesktop
+        isDesktop || isPlayRoute
           ? 'bg-[#121912]'
           : 'bg-gradient-to-br from-[#1b2e1e] via-[#273e24] to-[#162317] flex items-center justify-center sm:p-3'
       }`}
     >
       <div
         className={
-          isDesktop
+          isDesktop || isPlayRoute
             ? 'relative w-full h-full overflow-hidden'
             : 'relative w-full h-full sm:h-[min(94dvh,840px)] sm:w-auto sm:aspect-[9/16] sm:rounded-[36px] sm:border-4 sm:border-stone-900 sm:shadow-[0_24px_60px_rgba(0,0,0,0.55)] overflow-hidden bg-[#FEF3C7]'
         }
@@ -571,8 +621,24 @@ function AppContent() {
                   setP1LocalRoosterId(progress.selectedRoosterId);
                   navigateScreen('LOCAL_2P_SETUP');
                 }}
+                onGoToOnlineLobby={() => navigateScreen('ONLINE_LOBBY')}
                 onChangeRooster={() => navigateScreen('ROOSTER_SELECT')}
                 onBack={() => navigateScreen('MENU')}
+              />
+            }
+          />
+          <Route
+            path="/online"
+            element={
+              <OnlineLobbyScreen
+                progress={progress}
+                layout={resolvedLayout}
+                onMatchStart={(payload) => {
+                  setOnlineMatch(payload);
+                  setActiveGameMode('ONLINE');
+                  navigateScreen('PLAY');
+                }}
+                onBack={() => navigateScreen('MODE_SELECT')}
               />
             }
           />
@@ -644,6 +710,8 @@ function AppContent() {
                 onUnlockRooster={handleUnlockRooster}
                 onUpgradeStat={handleUpgradeStat}
                 onSelectRooster={handleSelectRooster}
+                onUnlockSkin={handleUnlockSkin}
+                onEquipSkin={handleEquipSkin}
                 onOpenSkillUpgrade={() => navigateScreen('SKILL_UPGRADE')}
                 onBack={() => navigateScreen('MENU')}
               />
@@ -691,25 +759,60 @@ function AppContent() {
           <Route
             path="/play"
             element={
-              <ArenaScreen
-                mode={activeGameMode}
-                aiDifficulty={selectedAIDifficulty}
-                playerRooster={activeGameMode === 'LOCAL_2P' ? p1LocalRooster : selectedRooster}
-                p2Rooster={activeGameMode === 'LOCAL_2P' ? p2LocalRooster : undefined}
-                playerSkillTree={progress.skillTrees[selectedRooster.id]}
-                playerSkillLevels={progress.skillLevels[selectedRooster.id]}
-                playerCharacterSkillLevels={progress.characterSkillLevels?.[selectedRooster.id]}
-                tier={selectedTier}
-                mapId={progress.selectedMapId}
-                layout={resolvedLayout}
-                settings={progress.settings}
-                onUpdateSettings={handleUpdateSettings}
-                onMatchFinish={handleMatchFinish}
-                onChangeSetup={() =>
-                  navigateScreen(activeGameMode === 'LOCAL_2P' ? 'LOCAL_2P_SETUP' : 'MODE_SELECT')
-                }
-                onExitToMenu={() => navigateScreen('MENU')}
-              />
+              activeGameMode === 'ONLINE' && onlineMatch ? (
+                <ArenaScreen
+                  mode="ONLINE"
+                  aiDifficulty="NORMAL"
+                  playerRooster={ROOSTER_MAP[onlineMatch.playerRoosterId] || selectedRooster}
+                  p2Rooster={ROOSTER_MAP[onlineMatch.enemyRoosterId] || p2LocalRooster}
+                  playerSkinId={onlineMatch.playerSkinId}
+                  enemySkinId={onlineMatch.enemySkinId}
+                  onlineLocalRole={onlineMatch.yourRole}
+                  onlinePlayerName={onlineMatch.playerName}
+                  onlineEnemyName={onlineMatch.enemyName}
+                  playerSkillTree={progress.skillTrees[selectedRooster.id]}
+                  playerSkillLevels={progress.skillLevels[selectedRooster.id]}
+                  playerCharacterSkillLevels={progress.characterSkillLevels?.[selectedRooster.id]}
+                  tier={selectedTier}
+                  mapId={onlineMatch.mapId}
+                  layout={resolvedLayout}
+                  settings={progress.settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  onMatchFinish={handleMatchFinish}
+                  onChangeSetup={() => navigateScreen('ONLINE_LOBBY')}
+                  onExitToMenu={() => navigateScreen('MENU')}
+                />
+              ) : (
+                <ArenaScreen
+                  mode={activeGameMode === 'ONLINE' ? 'AI' : activeGameMode}
+                  aiDifficulty={selectedAIDifficulty}
+                  playerRooster={activeGameMode === 'LOCAL_2P' ? p1LocalRooster : selectedRooster}
+                  p2Rooster={activeGameMode === 'LOCAL_2P' ? p2LocalRooster : undefined}
+                  playerSkinId={
+                    activeGameMode === 'LOCAL_2P'
+                      ? progress.equippedSkins?.[p1LocalRooster.id] || 'default'
+                      : progress.equippedSkins?.[selectedRooster.id] || 'default'
+                  }
+                  enemySkinId={
+                    activeGameMode === 'LOCAL_2P'
+                      ? progress.equippedSkins?.[p2LocalRooster.id] || 'default'
+                      : 'default'
+                  }
+                  playerSkillTree={progress.skillTrees[selectedRooster.id]}
+                  playerSkillLevels={progress.skillLevels[selectedRooster.id]}
+                  playerCharacterSkillLevels={progress.characterSkillLevels?.[selectedRooster.id]}
+                  tier={selectedTier}
+                  mapId={progress.selectedMapId}
+                  layout={resolvedLayout}
+                  settings={progress.settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  onMatchFinish={handleMatchFinish}
+                  onChangeSetup={() =>
+                    navigateScreen(activeGameMode === 'LOCAL_2P' ? 'LOCAL_2P_SETUP' : 'MODE_SELECT')
+                  }
+                  onExitToMenu={() => navigateScreen('MENU')}
+                />
+              )
             }
           />
           <Route path="*" element={<Navigate to="/" replace />} />

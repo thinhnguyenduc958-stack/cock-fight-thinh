@@ -2,10 +2,10 @@ import {
   spawnFloatingText,
   spawnParticles,
   spawnShockwave,
-  spawnSlash,
   triggerCameraZoom,
   triggerShake,
 } from '../vfxEngine';
+import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const GALE_SKILLS: CharacterSkillModule = {
@@ -16,15 +16,15 @@ export const GALE_SKILLS: CharacterSkillModule = {
       slotIndex: 0,
       key: 'J',
       name: 'Phong Trảo',
-      shortDesc: 'Trảo gió tầm rộng, tích nội năng',
-      description: 'Quạt đôi cánh sắc bén tạo luồng gió trảo tầm đánh rộng, hồi +10 nội năng khi trúng.',
+      shortDesc: 'Trảo gió tầm rộng & tăng tốc chạy',
+      description: 'Quạt đôi cánh sắc bén tạo trảo gió tầm rộng, tăng tốc chạy 1.0s và hồi +14 nội năng.',
       archetype: 'melee',
       iconId: 'claw_gale',
       energyCost: 0,
-      energyGainOnHit: 10,
-      cooldown: 0.41,
+      energyGainOnHit: 14,
+      cooldown: 2.8,
       telegraphDuration: 0.06,
-      damageMultiplier: 0.98,
+      damageMultiplier: 1.32,
       accentColor: '#10B981',
       secondaryColor: '#A7F3D0',
     },
@@ -127,25 +127,19 @@ export const GALE_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Phong Trảo
-        if (dist < 185) actor.angle = aimAngle;
-        actor.attackWindup = 0.06;
-        actor.attackActive = 0.15;
-        actor.attackHasHit = false;
-        actor.vx += Math.cos(actor.angle) * 140;
-        actor.vy += Math.sin(actor.angle) * 140;
-        spawnSlash(world, {
-          x: actor.x + Math.cos(actor.angle) * 28,
-          y: actor.y + Math.sin(actor.angle) * 28,
-          angle: actor.angle,
-          radius: 68,
-          color: '#10B981',
+        // J: Phong Trảo (Skill 1 wide wind cleave)
+        const hit = triggerSkill1LungeStrike(ctx, {
+          reach: 120,
+          lungeImpulse: 220,
+          knockback: 245,
+          slashColor: '#10B981',
           coreColor: '#ECFDF5',
-          life: 0.17,
-          arcSpan: Math.PI * 0.96,
-          thickness: 10,
+          particleKind: 'leaf',
+          sfx: 'attack_gale',
         });
-        ctx.playSkillSfx('attack_gale');
+        if (hit) {
+          actor.speedBoostTimer = Math.max(actor.speedBoostTimer, 1.0);
+        }
         break;
       }
       case 1: {
@@ -290,7 +284,8 @@ export const GALE_SKILLS: CharacterSkillModule = {
           payloadKind: 'GALE_TEMPEST_GOD',
           damage: baseDmg,
           knockback: 540,
-          stunDuration: 0.55,
+          stunDuration: 0.3,
+          knockupDuration: 0.48,
           followOwner: false,
           trackTarget: false,
           extraCount: 0,
