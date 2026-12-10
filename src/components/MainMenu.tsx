@@ -1,9 +1,8 @@
-import {useEffect, useState} from 'react';
+import {useRef, useState} from 'react';
 import {
   BookOpen,
   Coins,
   Download,
-  Globe,
   HelpCircle,
   Info,
   ListChecks,
@@ -25,7 +24,8 @@ import {soundEngine} from '../audio/soundEngine';
 import {getClaimableMissionsCount, getXpForNextLevel} from '../data/progression';
 import {AI_DIFFICULTIES, AI_DIFFICULTY_MAP, ARENA_MAPS, ARENA_TIERS, ROOSTER_MAP} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
-import {isTextInputFocused, ResolvedLayout} from '../hooks/useDeviceLayout';
+import {ResolvedLayout} from '../hooks/useDeviceLayout';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 import {
   AIDifficulty,
@@ -78,6 +78,7 @@ export function MainMenu({
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showHeroInfoModal, setShowHeroInfoModal] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const {isInstallable, isInstalled, platform, isEmbedded, triggerInstall} = usePWAInstall();
 
   const selectedRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
@@ -100,20 +101,11 @@ export function MainMenu({
     }
   };
 
-  // Enter key confirms Play Now when no modal/input is active
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (showDownloadModal || showProfileModal || isTextInputFocused(e.target)) return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        soundEngine.unlock();
-        soundEngine.playClick();
-        onStartBattle();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showDownloadModal, showProfileModal, onStartBattle]);
+  useKeyboardNavigation({
+    containerRef: menuContainerRef,
+    active: !showDownloadModal && !showProfileModal && !showHeroInfoModal,
+    initialFocusSelector: '[data-kb-primary="true"]',
+  });
 
   const unlockAndPlayMenuMusic = () => {
     soundEngine.unlock();
@@ -184,6 +176,7 @@ export function MainMenu({
 
   return (
     <div
+      ref={menuContainerRef}
       onPointerDown={unlockAndPlayMenuMusic}
       className="relative flex flex-col w-full h-full bg-gradient-to-br from-[#1b140d] via-[#2c1d11] to-[#121c12] text-stone-900 overflow-hidden"
     >
@@ -387,7 +380,7 @@ export function MainMenu({
                       }}
                       className="text-xs font-extrabold text-violet-700 hover:text-violet-900 underline underline-offset-2 cursor-pointer"
                     >
-                      Xem phím WASD + J K L U I O →
+                      Xem phím WASD + J + K L U I O + Space →
                     </button>
                   </div>
                 </div>
@@ -478,9 +471,10 @@ export function MainMenu({
               </div>
 
               {/* Dominant Focal PLAY / MODE SELECT Actions */}
-              <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-2">
+              <div className="grid grid-cols-[1.4fr_1fr] gap-2.5">
                 <button
                   type="button"
+                  data-kb-primary="true"
                   onClick={() => {
                     soundEngine.unlock();
                     soundEngine.playClick();
@@ -509,19 +503,6 @@ export function MainMenu({
                   <Users className="w-4.5 h-4.5 shrink-0" />
                   <span>2 NGƯỜI</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playClick();
-                    onNavigate('ONLINE_LOBBY');
-                  }}
-                  className="py-3.5 px-3 rounded-2xl bg-gradient-to-b from-cyan-400 to-teal-600 hover:from-cyan-300 hover:to-teal-500 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#1c1917] flex items-center justify-center gap-1.5 hover:-translate-y-0.5 active:translate-y-1 transition-all whitespace-nowrap cursor-pointer"
-                >
-                  <Globe className="w-4.5 h-4.5 shrink-0" />
-                  <span>ONLINE PvP</span>
-                </button>
               </div>
             </section>
 
@@ -543,7 +524,7 @@ export function MainMenu({
                         Người chơi mới? Xem Hướng Dẫn Điều Khiển!
                       </div>
                       <div className="text-[11px] text-indigo-100">
-                        Học nhanh WASD và 6 kỹ năng riêng J K L U I O
+                        Học nhanh WASD, Đánh J, Né Space và 5 kỹ năng K L U I O
                       </div>
                     </div>
                   </div>
@@ -593,10 +574,10 @@ export function MainMenu({
               <div className="rounded-2xl bg-stone-950/80 border-2 border-stone-700 p-3.5 text-amber-100 flex items-center justify-between gap-3 text-xs">
                 <div>
                   <div className="font-display font-extrabold text-amber-300">
-                    Điều Khiển Bàn Phím PC
+                    100% Bàn Phím PC (↑↓←→ / WASD · Tab · Enter · ESC)
                   </div>
                   <div className="text-[11px] text-stone-300 mt-0.5">
-                    <strong>WASD</strong> Di chuyển · <strong>Space</strong> Né · <strong>J K L U I O</strong> 6 Kỹ năng riêng · <strong>ESC</strong> Dừng
+                    <strong>WASD</strong> Di chuyển · <strong>J</strong> Đánh thường · <strong>Space</strong> Né · <strong>K L U I</strong> 4 Kỹ năng · <strong>O</strong> Tuyệt kỹ · <strong>B</strong> Shop · <strong>R</strong> Tự mua · <strong>ESC</strong> Dừng
                   </div>
                 </div>
                 <button
@@ -659,7 +640,7 @@ export function MainMenu({
                 {selectedRooster.name}
               </h2>
               <p className="text-[11px] text-stone-600 truncate mt-0.5">
-                6 Tuyệt kỹ:{' '}
+                5 Kỹ năng:{' '}
                 <strong className="text-stone-900">
                   {getRoosterSkills(selectedRooster.id)
                     .map((sk) => `${sk.key}:${sk.name}`)
@@ -798,10 +779,11 @@ export function MainMenu({
             </div>
           </section>
 
-          {/* Dominant Mode Select + Online CTA */}
+          {/* Dominant Mode Select + Local 2P CTA */}
           <div className="pt-1 pb-1 grid grid-cols-[1.4fr_1fr] gap-2">
             <button
               type="button"
+              data-kb-primary="true"
               onClick={() => {
                 soundEngine.unlock();
                 soundEngine.playClick();
@@ -818,12 +800,16 @@ export function MainMenu({
               onClick={() => {
                 soundEngine.unlock();
                 soundEngine.playClick();
-                onNavigate('ONLINE_LOBBY');
+                if (onStartLocal2P) {
+                  onStartLocal2P();
+                } else {
+                  handlePrimaryPlay();
+                }
               }}
-              className="w-full py-3 px-3 rounded-2xl bg-gradient-to-b from-cyan-400 to-teal-600 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-1.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all whitespace-nowrap"
+              className="w-full py-3 px-3 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 text-white font-display text-base font-extrabold border-3 border-stone-900 shadow-[0_5px_0_#000] flex items-center justify-center gap-1.5 active:translate-y-1 active:shadow-[0_2px_0_#000] transition-all whitespace-nowrap"
             >
-              <Globe className="w-4.5 h-4.5 shrink-0" />
-              <span>ONLINE</span>
+              <Users className="w-4.5 h-4.5 shrink-0" />
+              <span>2 NGƯỜI</span>
             </button>
           </div>
         </main>

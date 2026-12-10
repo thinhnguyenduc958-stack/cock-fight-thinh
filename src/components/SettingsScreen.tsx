@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   Eye,
   HelpCircle,
   History,
+  Keyboard,
   LayoutGrid,
   Monitor,
   RotateCcw,
@@ -15,8 +16,10 @@ import {
   UserCheck,
   Users,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {
   GameSettings,
   GraphicsQuality,
@@ -51,11 +54,26 @@ export function SettingsScreen({
   onDeleteProfile,
   onBack,
 }: SettingsScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const confirmModalRef = useRef<HTMLDivElement>(null);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [resetSuccessBanner, setResetSuccessBanner] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState<'profiles' | 'history' | null>(null);
 
   const settings = progress.settings;
+  const p2KeyScheme = settings.p2KeyScheme || 'numpad';
+
+  useKeyboardNavigation({
+    containerRef,
+    active: !confirmModalOpen && !profileModalTab,
+    onBack,
+  });
+
+  useKeyboardNavigation({
+    containerRef: confirmModalRef,
+    active: confirmModalOpen,
+    onBack: () => setConfirmModalOpen(false),
+  });
 
   useEffect(() => {
     if (!resetSuccessBanner) return;
@@ -70,7 +88,10 @@ export function SettingsScreen({
   ];
 
   return (
-    <div className="relative flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="relative flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3 shrink-0">
         <button
           type="button"
@@ -188,9 +209,52 @@ export function SettingsScreen({
 
         {/* Audio Section (Per-Player Personal Settings) */}
         <section className="rounded-3xl bg-white border-2 border-stone-900 p-4 space-y-4">
-          <div className="flex items-center gap-2 font-display text-lg font-extrabold">
-            <Volume2 className="w-5 h-5 text-orange-600" />
-            <span>Âm Thanh</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-display text-lg font-extrabold">
+              <Volume2 className="w-5 h-5 text-orange-600" />
+              <span>Âm Thanh</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const muted = settings.masterVolume <= 0;
+                onUpdateSettings({masterVolume: muted ? 1 : 0});
+                if (muted) soundEngine.playClick();
+              }}
+              className={`px-3 py-1.5 rounded-xl border-2 border-stone-900 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                settings.masterVolume <= 0
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-emerald-100 text-emerald-900'
+              }`}
+            >
+              {settings.masterVolume <= 0 ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" />
+                  <span>Đang Tắt Tiếng</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Tắt Tiếng Nhanh</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs font-bold mb-1">
+              <span>Âm lượng tổng (Master)</span>
+              <span className="tabular-nums">{Math.round(settings.masterVolume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(settings.masterVolume * 100)}
+              onChange={(e) => onUpdateSettings({masterVolume: Number(e.target.value) / 100})}
+              onPointerUp={() => soundEngine.playClick()}
+              className="w-full accent-orange-500 h-2.5 bg-stone-200 rounded-lg cursor-pointer"
+            />
           </div>
 
           <div>
@@ -305,30 +369,113 @@ export function SettingsScreen({
                 <Monitor className="w-4.5 h-4.5 text-orange-700" />
               </div>
               <div>
-                <div className="font-display text-sm font-extrabold">Giảm rung camera</div>
+                <div className="font-display text-sm font-extrabold">Rung màn hình khi va chạm</div>
                 <div className="text-[11px] text-stone-500">
-                  Hạn chế rung lắc và zoom camera khi tung chiêu mạnh
+                  Bật rung nhẹ khi đánh trúng đòn mạnh hoặc tuyệt kỹ
                 </div>
               </div>
             </div>
             <button
               type="button"
               role="switch"
-              aria-checked={settings.reduceShake}
+              aria-checked={settings.screenShakeEnabled}
               onClick={() => {
                 soundEngine.playClick();
-                onUpdateSettings({reduceShake: !settings.reduceShake});
+                const next = !settings.screenShakeEnabled;
+                onUpdateSettings({screenShakeEnabled: next, reduceShake: !next});
               }}
               className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
-                settings.reduceShake ? 'bg-emerald-500' : 'bg-stone-300'
+                settings.screenShakeEnabled ? 'bg-emerald-500' : 'bg-stone-300'
               }`}
             >
               <div
                 className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
-                  settings.reduceShake ? 'translate-x-6' : 'translate-x-0'
+                  settings.screenShakeEnabled ? 'translate-x-6' : 'translate-x-0'
                 }`}
               />
             </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-100 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4.5 h-4.5 text-rose-700" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-extrabold">Cảnh báo máu thấp (&le;25% HP)</div>
+                <div className="text-[11px] text-stone-500">
+                  Hiện viền đỏ cảnh báo &amp; nhịp tim nhẹ khi máu xuống thấp
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.lowHpWarningEnabled}
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({lowHpWarningEnabled: !settings.lowHpWarningEnabled});
+              }}
+              className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
+                settings.lowHpWarningEnabled ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
+                  settings.lowHpWarningEnabled ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-violet-100 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4.5 h-4.5 text-violet-700" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-extrabold">Giảm chuyển động (Reduced Motion)</div>
+                <div className="text-[11px] text-stone-500">
+                  Tắt hit-stop, zoom camera và chớp màn hình để nhìn dịu mắt hơn
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.reducedMotion}
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({reducedMotion: !settings.reducedMotion});
+              }}
+              className={`w-14 h-8 rounded-full border-2 border-stone-900 p-0.5 transition-colors shrink-0 ${
+                settings.reducedMotion ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white border border-stone-900 transition-transform ${
+                  settings.reducedMotion ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="pt-2 border-t border-stone-100">
+            <div className="flex justify-between text-xs font-bold mb-1">
+              <span>Cường độ chớp sáng trúng đòn (Hit-Flash)</span>
+              <span className="tabular-nums">{Math.round(settings.hitFlashIntensity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(settings.hitFlashIntensity * 100)}
+              onChange={(e) => {
+                const v = Number(e.target.value) / 100;
+                onUpdateSettings({hitFlashIntensity: v, reduceFlash: v <= 0.15});
+              }}
+              className="w-full accent-sky-600 h-2.5 bg-stone-200 rounded-lg cursor-pointer"
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-100">
@@ -337,7 +484,7 @@ export function SettingsScreen({
                 <Eye className="w-4.5 h-4.5 text-sky-700" />
               </div>
               <div>
-                <div className="font-display text-sm font-extrabold">Giảm hiệu ứng chớp sáng</div>
+                <div className="font-display text-sm font-extrabold">Giảm hiệu ứng chớp toàn màn hình</div>
                 <div className="text-[11px] text-stone-500">
                   Tắt flash toàn màn hình khi Sấm Sét hoặc chí mạng nổ ra
                 </div>
@@ -435,9 +582,53 @@ export function SettingsScreen({
             {settings.layoutMode === 'auto'
               ? 'Tự động chọn giao diện ngang cho máy tính và giao diện dọc cảm ứng cho điện thoại.'
               : settings.layoutMode === 'desktop'
-                ? 'Đang bật chế độ Desktop: Đấu trường rộng & thanh kỹ năng phím J K L U I O.'
+                ? 'Đang bật chế độ Desktop: Đấu trường rộng & điều khiển phím WASD + J + K L U I O + Space.'
                 : 'Đang bật chế độ Mobile: Khung dọc 9:16 với Joystick ảo & nút cảm ứng.'}
           </p>
+        </section>
+
+        {/* P2 Local 2-Player Keyboard Layout */}
+        <section className="rounded-3xl bg-white border-2 border-stone-900 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 font-display text-lg font-extrabold">
+            <Keyboard className="w-5 h-5 text-sky-600" />
+            <span>Bàn Phím Player 2 (Đấu 2 Người)</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({p2KeyScheme: 'numpad'});
+              }}
+              className={`p-2.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                p2KeyScheme === 'numpad'
+                  ? 'bg-sky-600 text-white border-stone-900 shadow-[0_2px_0_#1c1917]'
+                  : 'bg-stone-100 text-stone-800 border-stone-300'
+              }`}
+            >
+              <div className="font-display text-xs sm:text-sm font-extrabold">Numpad (Mặc định)</div>
+              <div className={`text-[10px] mt-0.5 ${p2KeyScheme === 'numpad' ? 'text-sky-100' : 'text-stone-500'}`}>
+                Num1 Đánh · Num2–6 Kỹ năng · Num0 Né
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onUpdateSettings({p2KeyScheme: 'compact'});
+              }}
+              className={`p-2.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                p2KeyScheme === 'compact'
+                  ? 'bg-sky-600 text-white border-stone-900 shadow-[0_2px_0_#1c1917]'
+                  : 'bg-stone-100 text-stone-800 border-stone-300'
+              }`}
+            >
+              <div className="font-display text-xs sm:text-sm font-extrabold">Laptop Gọn</div>
+              <div className={`text-[10px] mt-0.5 ${p2KeyScheme === 'compact' ? 'text-sky-100' : 'text-stone-500'}`}>
+                M Đánh · , . / ; &apos; Kỹ năng · RShift Né
+              </div>
+            </button>
+          </div>
         </section>
 
         {/* How To Play Re-launch */}
@@ -448,7 +639,7 @@ export function SettingsScreen({
             </div>
             <div>
               <div className="font-display text-base font-extrabold">Hướng Dẫn Điều Khiển</div>
-              <div className="text-xs text-stone-500">Xem lại phím WASD, kỹ năng J K L U I O & mẹo đấu</div>
+              <div className="text-xs text-stone-500">Xem lại phím WASD, J đánh, K L U I O kỹ năng, Space né &amp; B Shop</div>
             </div>
           </div>
           <button
@@ -467,6 +658,7 @@ export function SettingsScreen({
       {/* Two-step Reset Confirmation Dialog */}
       {confirmModalOpen && (
         <div
+          ref={confirmModalRef}
           className="absolute inset-0 z-50 bg-stone-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"

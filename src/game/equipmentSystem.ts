@@ -1,3 +1,4 @@
+import {soundEngine} from '../audio/soundEngine';
 import {
   EQUIPMENT_MAP,
   MAX_INVENTORY_SLOTS,
@@ -5,8 +6,10 @@ import {
   SELL_REFUND_RATE,
   SUGGESTED_BUILDS,
 } from '../data/equipment';
+import {getHeroCombatProfile} from '../data/roosters';
 import {AIDifficulty, EquipmentIconId, Fighter} from '../types/game';
 import {getLevelStatBonus} from './levelSystem';
+import {spawnFloatingText, spawnShockwave} from './vfxEngine';
 import {ArenaWorld} from './worldTypes';
 
 export const EQUIPMENT_STAT_CAPS = {
@@ -137,7 +140,7 @@ export function recalculateFighterStats(fighter: Fighter): void {
     fighter.energy = Math.min(fighter.energy, finalMaxEnergy);
   }
 
-  // Update all 6 skill cooldownMax values cleanly from immutable skillBaseCooldowns + rank + CDR
+  // Update all 5 skill cooldownMax values cleanly from immutable skillBaseCooldowns + rank + CDR
   for (let i = 0; i < fighter.skills.length; i++) {
     const slot = fighter.skills[i];
     const baseCd = fighter.skillBaseCooldowns[i] ?? slot.cooldownMax;
@@ -147,8 +150,9 @@ export function recalculateFighterStats(fighter: Fighter): void {
     slot.cooldown = Math.min(slot.cooldown, nextCdMax);
   }
 
-  // Normal attack animation cycle (NO skill cooldown) scales smoothly with attackSpeedBonus
-  const cycleDur = Math.max(0.21, Number((0.33 / (1 + clampedAttackSpeed)).toFixed(3)));
+  // Normal attack animation cycle (NO skill cooldown) scales smoothly with hero profile & attackSpeedBonus
+  const baseCycle = getHeroCombatProfile(fighter.rooster.id).attackCycleSec;
+  const cycleDur = Math.max(0.19, Number((baseCycle / (1 + clampedAttackSpeed)).toFixed(3)));
   fighter.normalAttackCycleDuration = cycleDur;
   fighter.attackCooldownMax = cycleDur;
   fighter.attackCooldown = Math.min(fighter.attackCooldown, cycleDur);
@@ -201,6 +205,66 @@ export function sellEquipmentItem(
   fighter.gold += refund;
   recalculateFighterStats(fighter);
   return {ok: true, refund};
+}
+
+export function toggleAutoBuy(fighter: Fighter): boolean {
+  fighter.autoBuyEnabled = !fighter.autoBuyEnabled;
+  return fighter.autoBuyEnabled;
+}
+
+/**
+ * Automatically buys the next unowned item from the fighter's recommended build order
+ * when Auto Buy is ON, gold is sufficient, and inventory has < 6 slots.
+ */
+export function stepAutoBuyEquipment(
+  world: ArenaWorld,
+  fighter: Fighter
+): EquipmentIconId | null {
+  if (!fighter.autoBuyEnabled) return null;
+  if (fighter.inventory.length >= MAX_INVENTORY_SLOTS) return null;
+
+  const arch = ROOSTER_RECOMMENDED_BUILD[fighter.rooster.id] || 'fighter';
+  const buildIds = SUGGESTED_BUILDS[arch]?.itemIds || [];
+
+  for (let i = 0; i < buildIds.length; i++) {
+    const itemId = buildIds[i];
+    if (hasEquipmentItem(fighter, itemId)) continue;
+    const def = EQUIPMENT_MAP[itemId];
+    if (!def) continue;
+
+    if (fighter.gold < def.price) {
+      // Wait cleanly for the next recommended item in build order
+      return null;
+    }
+
+    const res = buyEquipmentItem(fighter, itemId, world.elapsedTime);
+    if (res.ok) {
+      spawnShockwave(world, {
+        x: fighter.x,
+        y: fighter.y,
+        startRadius: 12,
+        maxRadius: 72,
+        color: '#FACC15',
+        life: 0.28,
+        lineWidth: 5,
+      });
+      spawnFloatingText(
+        world,
+        fighter.x,
+        fighter.y - 24,
+        `TỰ MUA: ${def.name.toUpperCase()}`,
+        '#FACC15',
+        1.0
+      );
+      if (fighter.id === 'player' || world.mode === 'LOCAL_2P') {
+        soundEngine.playPurchase();
+      }
+      return itemId;
+    }
+    return null;
+  }
+
+  return null;
 }
 
 export function awardFighterGold(fighter: Fighter, rawAmount: number): number {

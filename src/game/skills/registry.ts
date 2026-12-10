@@ -12,7 +12,6 @@ import {
   spawnParticles,
   spawnShockwave,
   spawnSlash,
-  triggerCameraZoom,
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
@@ -24,7 +23,7 @@ import {SOLAR_SKILLS} from './solarSkills';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 import {VOLT_SKILLS} from './voltSkills';
 
-export const SKILL_SLOT_KEYS: CharacterSkillSlotKey[] = ['J', 'K', 'L', 'U', 'I', 'O'];
+export const SKILL_SLOT_KEYS: CharacterSkillSlotKey[] = ['K', 'L', 'U', 'I', 'O'];
 
 export const ROOSTER_SKILL_MODULES: Record<RoosterId, CharacterSkillModule> = {
   pyro: PYRO_SKILLS,
@@ -85,103 +84,6 @@ function pointToSegmentDist(
   const bx = x1 + b * vx;
   const by = y1 + b * vy;
   return Math.hypot(px - bx, py - by);
-}
-
-export function triggerSkill1LungeStrike(
-  ctx: SkillExecutionContext,
-  opts: {
-    reach: number;
-    lungeImpulse: number;
-    knockback: number;
-    slashColor: string;
-    coreColor: string;
-    particleKind: 'ember' | 'spark' | 'shard' | 'leaf' | 'star';
-    sfx: string;
-    slowDuration?: number;
-    stunDuration?: number;
-    rootDuration?: number;
-    forceCrit?: boolean;
-  }
-): boolean {
-  const {world, actor, target, skill, rankScale} = ctx;
-  const dx = target.x - actor.x;
-  const dy = target.y - actor.y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const aimAngle = dist < 290 ? Math.atan2(dy, dx) : actor.angle;
-  actor.angle = aimAngle;
-  actor.castLockTimer = 0.08;
-  actor.vx += Math.cos(aimAngle) * opts.lungeImpulse;
-  actor.vy += Math.sin(aimAngle) * opts.lungeImpulse;
-
-  spawnSlash(world, {
-    x: actor.x + Math.cos(aimAngle) * 30,
-    y: actor.y + Math.sin(aimAngle) * 30,
-    angle: aimAngle,
-    radius: opts.reach * 0.72,
-    color: opts.slashColor,
-    coreColor: opts.coreColor,
-    life: 0.2,
-    arcSpan: Math.PI * 0.96,
-    thickness: 13,
-  });
-  spawnShockwave(world, {
-    x: actor.x + Math.cos(aimAngle) * 24,
-    y: actor.y + Math.sin(aimAngle) * 24,
-    startRadius: 10,
-    maxRadius: 56,
-    color: opts.slashColor,
-    life: 0.18,
-    lineWidth: 5,
-  });
-  spawnParticles(
-    world,
-    actor.x + Math.cos(aimAngle) * 34,
-    actor.y + Math.sin(aimAngle) * 34,
-    7,
-    [opts.slashColor, opts.coreColor, '#FFFFFF'],
-    opts.particleKind,
-    70,
-    185,
-    3.5,
-    7.5,
-    0.26,
-    {angleCenter: aimAngle, spread: 1.5, additive: opts.particleKind !== 'leaf'}
-  );
-  ctx.playSkillSfx(opts.sfx);
-
-  let hit = false;
-  if (dist <= opts.reach + target.radius * 0.45) {
-    const angleToDef = Math.atan2(dy, dx);
-    let diff = angleToDef - aimAngle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    if (Math.abs(diff) <= 1.38) {
-      const dmg = actor.computedStats.attackDamage * skill.damageMultiplier * rankScale;
-      hit = ctx.applyDamage(
-        actor,
-        target,
-        dmg,
-        opts.knockback,
-        skill.id,
-        true,
-        Boolean(opts.forceCrit),
-        opts.stunDuration ?? 0,
-        opts.slowDuration ?? 0,
-        opts.rootDuration ?? 0,
-        0
-      );
-      if (hit && skill.energyGainOnHit) {
-        actor.energy = Math.min(actor.maxEnergy, actor.energy + skill.energyGainOnHit);
-      }
-    }
-  }
-  if (!hit && world.boss.active) {
-    const bDist = Math.hypot(world.boss.x - actor.x, world.boss.y - actor.y);
-    if (bDist <= opts.reach + world.boss.radius) {
-      damageBoss(world, actor, actor.computedStats.attackDamage * skill.damageMultiplier * rankScale, true);
-    }
-  }
-  return hit;
 }
 
 /**

@@ -1,8 +1,9 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {ArrowLeft, Info, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTERS} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {PlayerProgress, RoosterId} from '../types/game';
 import {HeroInfoModal} from './HeroInfoModal';
 import {RoosterPreview} from './RoosterPreview';
@@ -22,13 +23,23 @@ export function CollectionScreen({
   onGoToShop,
   onBack,
 }: CollectionScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [inspectId, setInspectId] = useState<RoosterId>(progress.selectedRoosterId);
   const [showInfo, setShowInfo] = useState(false);
   const inspected = ROOSTERS.find((r) => r.id === inspectId) || ROOSTERS[0];
   const isUnlocked = progress.unlockedRoosters.includes(inspected.id);
 
+  useKeyboardNavigation({
+    containerRef,
+    active: !showInfo,
+    onBack,
+  });
+
   return (
-    <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3">
         <button
           type="button"
@@ -89,7 +100,7 @@ export function CollectionScreen({
           <div className="rounded-2xl bg-amber-100/80 border border-amber-300 p-3 mb-3 text-xs space-y-2">
             <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
               <Sparkles className="w-4 h-4 text-amber-600" />
-              <span>Bộ 6 Kỹ Năng Riêng (J K L U I O)</span>
+              <span>Đánh Thường (J) &amp; 5 Kỹ Năng Riêng (K L U I O)</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {getRoosterSkills(inspected.id).map((sk) => (

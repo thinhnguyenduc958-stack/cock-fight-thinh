@@ -9,10 +9,9 @@ export type ScreenId =
   | 'COLLECTION'
   | 'MISSIONS'
   | 'HOW_TO_PLAY'
-  | 'SETTINGS'
-  | 'ONLINE_LOBBY';
+  | 'SETTINGS';
 
-export type GameMode = 'AI' | 'LOCAL_2P' | 'ONLINE';
+export type GameMode = 'AI' | 'LOCAL_2P' | 'TRAINING';
 
 export type AIDifficulty = 'EASY' | 'NORMAL' | 'HARD';
 
@@ -93,8 +92,8 @@ export interface CombatSkillDef {
   accentColor: string;
 }
 
-// V6 Per-Rooster 6-Skill Architecture (J, K, L, U, I, O)
-export type CharacterSkillSlotKey = 'J' | 'K' | 'L' | 'U' | 'I' | 'O';
+// V7 Per-Rooster 5-Skill Architecture (K, L, U, I = 4 Skills, O = Ultimate; J = Normal Attack)
+export type CharacterSkillSlotKey = 'K' | 'L' | 'U' | 'I' | 'O';
 
 export type SkillVisualIconId =
   | 'claw_fire'
@@ -149,7 +148,7 @@ export type SkillArchetype =
 export interface CharacterSkillDef {
   id: string;
   roosterId: RoosterId;
-  slotIndex: number; // 0..5 -> J, K, L, U, I, O
+  slotIndex: number; // 0..4 -> K, L, U, I, O
   key: CharacterSkillSlotKey;
   name: string;
   shortDesc: string;
@@ -228,6 +227,12 @@ export interface RoosterSkill {
   cooldown: number;
 }
 
+export interface HeroCombatProfile {
+  attackCycleSec: number;
+  attackReach: number;
+  knockbackBase: number;
+}
+
 export interface RoosterDefinition {
   id: RoosterId;
   name: string;
@@ -240,6 +245,7 @@ export interface RoosterDefinition {
   weaknesses: string[];
   signatureCombo: string;
   passive: HeroPassiveDef;
+  combatProfile?: HeroCombatProfile;
   unlockCost: number;
   palette: RoosterPalette;
   combStyle: 'flame' | 'lightning' | 'horned' | 'crest' | 'crescent' | 'crown';
@@ -272,6 +278,7 @@ export interface RoosterUpgrades {
 export type RoosterSkillTree = Record<SkillStatKey, number>;
 
 export interface GameSettings {
+  masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
   vibration: boolean;
@@ -279,7 +286,12 @@ export interface GameSettings {
   layoutMode: LayoutMode;
   reduceShake: boolean;
   reduceFlash: boolean;
+  screenShakeEnabled: boolean;
+  reducedMotion: boolean;
+  hitFlashIntensity: number;
+  lowHpWarningEnabled: boolean;
   showPerformanceHud: boolean;
+  p2KeyScheme?: 'numpad' | 'compact';
 }
 
 export interface DailyMissionProgress {
@@ -304,7 +316,7 @@ export interface CareerStats {
   flawlessWins: number;
   bossSlainTotal: number;
   runesCollectedTotal: number;
-  onlineWins: number;
+  onlineWins?: number;
   claimedAchievements: string[];
 }
 
@@ -535,9 +547,15 @@ export interface Fighter {
   radius: number;
   hp: number;
   displayHp: number;
+  displayHpDelayTimer: number;
   maxHp: number;
   energy: number;
   maxEnergy: number;
+  rage: number;
+  maxRage: number;
+  rageHitCooldown: number;
+  rageHurtCooldown: number;
+  perfectDodgeCooldown: number;
   baseCombatStats: BaseCombatStats;
   computedStats: ComputedCombatStats;
 
@@ -555,6 +573,7 @@ export interface Fighter {
   dodgeGoldCooldown: number;
   achievedMilestones: string[];
   inventory: EquippedItemEntry[];
+  autoBuyEnabled: boolean;
 
   // Equipment passive runtime cooldowns
   immortalShieldCooldown: number;
@@ -593,11 +612,12 @@ export interface Fighter {
   dodgeCooldownMax: number;
   dodgeTimer: number;
   dodgeInvulnTimer: number;
+  dodgeIFrameCooldown: number;
   dodgeCounterTimer: number;
   dodgeDirX: number;
   dodgeDirY: number;
 
-  // 6 Character-Specific Skills (J, K, L, U, I, O)
+  // 5 Character-Specific Skills (K, L, U, I, O)
   skills: SkillSlotRuntime[];
   skillBaseCooldowns: number[];
   skillAnimTimer: number;
@@ -961,6 +981,8 @@ export interface MatchStats {
   damageDealt: number;
   damageTaken: number;
   hitsLanded: number;
+  attacksAttempted: number;
+  ultimatesUsed: number;
   dodgesDone: number;
   skillsUsed: number;
   maxCombo: number;
@@ -969,6 +991,8 @@ export interface MatchStats {
   runesCollected: number;
   p2DamageDealt: number;
   p2HitsLanded: number;
+  p2AttacksAttempted: number;
+  p2UltimatesUsed: number;
   p2DodgesDone: number;
   p2SkillsUsed: number;
   p2MaxCombo: number;

@@ -5,33 +5,14 @@ import {
   triggerCameraZoom,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const GALE_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'GALE_J_PHONG_TRAO',
-      roosterId: 'gale',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Phong Trảo',
-      shortDesc: 'Trảo gió tầm rộng & tăng tốc chạy',
-      description: 'Quạt đôi cánh sắc bén tạo trảo gió tầm rộng, tăng tốc chạy 1.0s và hồi +14 nội năng.',
-      archetype: 'melee',
-      iconId: 'claw_gale',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 2.8,
-      telegraphDuration: 0.06,
-      damageMultiplier: 1.32,
-      accentColor: '#10B981',
-      secondaryColor: '#A7F3D0',
-    },
-    {
       id: 'GALE_K_PHONG_NHAN',
       roosterId: 'gale',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Phong Nhận',
       shortDesc: 'Phóng lưỡi gió xuyên phá',
@@ -48,7 +29,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
     {
       id: 'GALE_L_CUONG_PHONG',
       roosterId: 'gale',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Cuồng Phong',
       shortDesc: 'Lướt gió đẩy văng + tăng tốc',
@@ -66,7 +47,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
     {
       id: 'GALE_U_THIEN_VU',
       roosterId: 'gale',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Thiên Vũ',
       shortDesc: 'Bắn loạt 5 lông vũ hình quạt',
@@ -83,7 +64,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
     {
       id: 'GALE_I_BAO_TO',
       roosterId: 'gale',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Bão Tố',
       shortDesc: 'Triệu hồi lốc xoáy hút & cắt',
@@ -101,14 +82,14 @@ export const GALE_SKILLS: CharacterSkillModule = {
     {
       id: 'GALE_O_PHONG_THAN',
       roosterId: 'gale',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Phong Thần',
-      shortDesc: 'Tuyệt kỹ bão tố hút vào & nổ văng',
-      description: 'Tạo mắt bão hút mạnh đối thủ về tâm rồi kích nổ luồng khí quyển khổng lồ.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: bão tố hút vào & nổ văng',
+      description: 'Yêu cầu 100 Nộ. Tạo mắt bão hút mạnh đối thủ về tâm rồi kích nổ luồng khí quyển khổng lồ.',
       archetype: 'ultimate',
       iconId: 'tempest_god',
-      energyCost: 56,
+      energyCost: 0,
       cooldown: 13.5,
       telegraphDuration: 0.42,
       damageMultiplier: 2.8,
@@ -127,22 +108,6 @@ export const GALE_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Phong Trảo (Skill 1 wide wind cleave)
-        const hit = triggerSkill1LungeStrike(ctx, {
-          reach: 120,
-          lungeImpulse: 220,
-          knockback: 245,
-          slashColor: '#10B981',
-          coreColor: '#ECFDF5',
-          particleKind: 'leaf',
-          sfx: 'attack_gale',
-        });
-        if (hit) {
-          actor.speedBoostTimer = Math.max(actor.speedBoostTimer, 1.0);
-        }
-        break;
-      }
-      case 1: {
         // K: Phong Nhận (crescent wind blade)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.1;
@@ -171,7 +136,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('gale_blade');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Cuồng Phong (gale dash + speed boost)
         actor.angle = aimAngle;
         actor.dashTimer = 0.26;
@@ -193,7 +158,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('gale_dash');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Thiên Vũ (5-feather fan barrage)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.14;
@@ -227,7 +192,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('gale_feathers');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Bão Tố (moving pulling tornado cyclone)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.16;
@@ -258,7 +223,7 @@ export const GALE_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('gale_tornado');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Phong Thần (vacuum tempest + massive burst)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.24;

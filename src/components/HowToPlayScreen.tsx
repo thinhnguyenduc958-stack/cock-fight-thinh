@@ -15,6 +15,7 @@ import {soundEngine} from '../audio/soundEngine';
 import {ROOSTER_MAP} from '../data/roosters';
 import {drawTopDownRooster} from '../game/renderer';
 import {getRoosterSkills} from '../game/skills/registry';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {CharacterSkillDef, RoosterDefinition} from '../types/game';
 import {CharacterSkillIcon} from './SkillIcon';
 
@@ -265,11 +266,19 @@ export function HowToPlayScreen({
   onComplete,
   onStartBattle,
 }: HowToPlayScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const roosterSkills = getRoosterSkills(rooster.id);
   const [page, setPage] = useState(0);
-  const [selectedSkillIdx, setSelectedSkillIdx] = useState(1);
+  const [selectedSkillIdx, setSelectedSkillIdx] = useState(0);
   const [activeKeyPulse, setActiveKeyPulse] = useState(0);
   const activeDemoSkill = roosterSkills[selectedSkillIdx] || roosterSkills[0];
+
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack: onComplete,
+    initialFocusSelector: '[data-kb-primary="true"]',
+  });
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -277,37 +286,6 @@ export function HowToPlayScreen({
     }, 900);
     return () => window.clearInterval(id);
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
-        return;
-      }
-      const k = e.key.toLowerCase();
-      if (k === 'escape') {
-        e.preventDefault();
-        onComplete();
-      } else if (k === 'arrowright') {
-        e.preventDefault();
-        setPage((p) => Math.min(TOTAL_PAGES - 1, p + 1));
-      } else if (k === 'arrowleft') {
-        e.preventDefault();
-        setPage((p) => Math.max(0, p - 1));
-      } else if (k === 'enter') {
-        e.preventDefault();
-        soundEngine.playClick();
-        setPage((p) => {
-          if (p < TOTAL_PAGES - 1) return p + 1;
-          onComplete();
-          return p;
-        });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onComplete]);
 
   const pageTitles = [
     'Trang 1: Movement · Di Chuyển',
@@ -321,7 +299,10 @@ export function HowToPlayScreen({
   const highlightedWasd = wasdOrder[activeKeyPulse];
 
   return (
-    <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       {/* Header */}
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -420,10 +401,10 @@ export function HowToPlayScreen({
                   Nhấn giữ <strong>W / A / S / D</strong> để di chuyển 4 hướng, hoặc nhấn kết hợp 2 phím (ví dụ <strong>W+D</strong>) để chạy chéo với tốc độ chuẩn hóa.
                 </p>
                 <p className="text-xs font-bold text-sky-800">
-                  Mẹo: Nhấn thêm <strong>Space</strong> hoặc <strong>Shift</strong> để lướt né đòn (có miễn nhiễm sát thương chớp nhoáng).
+                  Mẹo: Nhấn hoặc giữ <strong>Space</strong> để lướt né liên tục (0s hồi chiêu, có i-frame phản công).
                 </p>
                 <p className="text-xs font-bold text-rose-800">
-                  Chế độ Đấu 2 Người: Player 1 dùng <strong>WASD + J K L U I O</strong> · Player 2 dùng <strong>Phím Mũi Tên + Numpad 1–6</strong>.
+                  Chế độ Đấu 2 Người: P1 dùng <strong>WASD + J (Đánh) + K L U I O + Space (Né)</strong> · P2 dùng <strong>↑↓←→ + Num1 (Đánh) + Num2–6 + Num0 (Né)</strong>.
                 </p>
               </div>
             </div>
@@ -438,17 +419,17 @@ export function HowToPlayScreen({
             <div className="flex flex-col sm:flex-row items-center gap-4">
               <div className="px-5 py-3 rounded-2xl bg-rose-500 text-white border-2 border-stone-900 shadow-[0_4px_0_#1c1917] font-display text-lg font-extrabold shrink-0 flex items-center gap-2">
                 <Swords className="w-5 h-5" />
-                <span>J – {roosterSkills[0]?.name || 'ĐÁNH THƯỜNG'}</span>
+                <span>J – ĐÁNH THƯỜNG (4 ĐÒN)</span>
               </div>
               <div className="space-y-1.5 text-center sm:text-left">
                 <div className="font-display text-base font-extrabold text-stone-900">
-                  Đòn cơ bản riêng & tích Năng Lượng
+                  Chuỗi 4 đòn riêng &amp; tích Năng Lượng + Nộ
                 </div>
                 <p className="text-xs text-stone-700 leading-relaxed">
-                  Nhấn phím <strong>J</strong> để tung chiêu cơ bản của <strong>{rooster.name}</strong>. Mỗi đòn trúng đích sẽ hồi thêm <strong>Năng Lượng</strong> giúp bạn tung bộ 5 tuyệt kỹ tiếp theo.
+                  Nhấn hoặc giữ phím <strong>J</strong> (0s hồi chiêu) để <strong>{rooster.name}</strong> tung chuỗi 4 đòn đánh liên hoàn. Mỗi đòn trúng đích hồi thêm <strong>Năng Lượng</strong> và tích <strong>Nộ</strong> mở Tuyệt Kỹ <strong>O</strong>.
                 </p>
                 <p className="text-xs font-bold text-amber-800">
-                  Kết hợp: <strong>J → K → L</strong> hoặc <strong>Né → U/I/O</strong> để kích hoạt chuỗi Combo!
+                  Kết hợp: <strong>Giữ J (4 đòn) → K → L → U/I</strong> hoặc <strong>Né (Space) → O (Tuyệt kỹ)</strong>!
                 </p>
               </div>
             </div>
@@ -464,7 +445,7 @@ export function HowToPlayScreen({
               activeSkill={activeDemoSkill}
             />
             <div className="text-[11px] font-bold text-stone-600 text-center">
-              Bộ 6 kỹ năng riêng của {rooster.name} — chạm từng kỹ năng để xem mô phỏng:
+              Bộ 5 kỹ năng riêng của {rooster.name} (K · L · U · I · O) — chạm từng kỹ năng để xem mô phỏng:
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {roosterSkills.map((sk, idx) => {
@@ -582,16 +563,16 @@ export function HowToPlayScreen({
                 desc: 'Canh lượng Năng Lượng hợp lý. Xả hết chiêu cùng lúc sẽ khiến bạn cạn năng lượng khi cần phòng thủ hoặc dứt điểm.',
               },
               {
-                title: '3. Tận dụng né tránh',
-                desc: 'Né tránh (Space/Shift hoặc nút Né) giúp miễn nhiễm sát thương chớp nhoáng và mở cửa sổ phản công Combo.',
+                title: '3. Tận dụng né tránh (Space)',
+                desc: 'Nhấn hoặc giữ Space để né liên tục (0s hồi chiêu), canh chuẩn lúc địch ra đòn để kích hoạt Phản Công!',
               },
               {
-                title: '4. Sử dụng phòng thủ đúng thời điểm',
-                desc: 'Bật U – Iron Shield ngay khi AI áp sát để giảm 55% sát thương nhận vào.',
+                title: '4. Tự động mua đồ (R) & Shop nhanh (B)',
+                desc: 'Nhấn B để mở Shop bên cạnh vừa đánh vừa mua, hoặc nhấn R để bật Tự Mua theo lối lên đồ chuẩn.',
               },
               {
-                title: '5. Kết hợp di chuyển và kỹ năng',
-                desc: 'Tạo chuỗi liên hoàn như Đánh thường (J) → Hỏa tốc (K) hoặc Né → Sấm sét (L) để nhận thưởng sát thương Combo x2, x3, x4!',
+                title: '5. Kết hợp Đánh thường (J) và Kỹ năng (K L U I O)',
+                desc: 'Tạo chuỗi liên hoàn như Đánh thường (J) → Kỹ năng 1 (K) → Kỹ năng 2 (L) và tung Tuyệt kỹ (O) khi đầy 100 Nộ!',
               },
             ].map((tip) => (
               <div
@@ -632,6 +613,7 @@ export function HowToPlayScreen({
             {page < TOTAL_PAGES - 1 ? (
               <button
                 type="button"
+                data-kb-primary="true"
                 onClick={() => {
                   soundEngine.playClick();
                   setPage((p) => Math.min(TOTAL_PAGES - 1, p + 1));

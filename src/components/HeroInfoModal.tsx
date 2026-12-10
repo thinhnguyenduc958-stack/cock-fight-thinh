@@ -1,5 +1,7 @@
+import {useRef} from 'react';
 import {CheckCircle2, Flame, ShieldAlert, Sparkles, Swords, X} from 'lucide-react';
 import {getRoosterSkills} from '../game/skills/registry';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {RoosterDefinition} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon} from './SkillIcon';
@@ -12,12 +14,21 @@ interface HeroInfoModalProps {
 }
 
 export function HeroInfoModal({open, rooster, skinId = 'default', onClose}: HeroInfoModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useKeyboardNavigation({
+    containerRef: modalRef,
+    active: open && Boolean(rooster),
+    onBack: onClose,
+  });
+
   if (!open || !rooster) return null;
 
   const skills = getRoosterSkills(rooster.id);
 
   return (
     <div
+      ref={modalRef}
       className="fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
@@ -116,11 +127,11 @@ export function HeroInfoModal({open, rooster, skinId = 'default', onClose}: Hero
             </div>
           </div>
 
-          {/* 6 Active Skills Breakdown */}
+          {/* 5 Active Skills Breakdown */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-stone-700">
               <Flame className="w-4 h-4 text-orange-600" />
-              <span>Bộ 6 Kỹ Năng Chiến Đấu (Phím J · K · L · U · I · O)</span>
+              <span>Đánh Thường (J) &amp; 5 Kỹ Năng Chiến Đấu (K · L · U · I · O)</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

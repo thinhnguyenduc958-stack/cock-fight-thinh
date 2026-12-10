@@ -43,10 +43,10 @@ export function updateFighterPassiveTimers(
       break;
     }
     case 'iron': {
-      // Giáp Thép Bền Bỉ: every 7s when not stunned, grants brief iron resilience + 3.5% HP regen
+      // Giáp Thép Bền Bỉ: every 6.2s when not stunned, grants brief iron resilience + 3.5% HP regen
       fighter.passiveTimer -= dt;
       if (fighter.passiveTimer <= 0 && fighter.stunTimer <= 0 && fighter.hp > 0) {
-        fighter.passiveTimer = 7.0;
+        fighter.passiveTimer = 6.2;
         const healAmt = Math.min(
           fighter.maxHp - fighter.hp,
           Math.max(12, Math.round(fighter.maxHp * 0.035))
@@ -151,7 +151,7 @@ export function onFighterSkillCastPassive(
 ): void {
   if (fighter.rooster.id === 'volt') {
     fighter.passiveCharge = Math.min(100, fighter.passiveCharge + 26);
-  } else if (fighter.rooster.id === 'shadow' && slotIndex === 2) {
+  } else if (fighter.rooster.id === 'shadow' && slotIndex === 1) {
     fighter.passiveActiveTimer = Math.max(fighter.passiveActiveTimer, 2.4);
   } else if (fighter.rooster.id === 'pyro') {
     fighter.passiveStacks = Math.min(5, fighter.passiveStacks + 1);

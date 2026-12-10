@@ -1,7 +1,8 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {ArrowLeft, CheckCircle2, Coins, Gift, Trophy} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ACHIEVEMENTS, DAILY_MISSIONS} from '../data/progression';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {PlayerProgress} from '../types/game';
 
 interface MissionsScreenProps {
@@ -17,10 +18,20 @@ export function MissionsScreen({
   onClaimAchievement,
   onBack,
 }: MissionsScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<'daily' | 'achievements'>('daily');
 
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack,
+  });
+
   return (
-    <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3">
         <button
           type="button"

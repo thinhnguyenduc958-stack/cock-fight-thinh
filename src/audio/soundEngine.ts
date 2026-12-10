@@ -47,14 +47,39 @@ const MENU_THEME = {
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private musicVolume = 0.45;
-  private sfxVolume = 0.75;
+  private masterVolume = 1;
+  private rawMusicVolume = 0.45;
+  private rawSfxVolume = 0.75;
   private musicTimer: number | null = null;
   private musicMode: MusicMode = 'none';
   private activeMapId: ArenaMapId = 'farm';
   private stepIndex = 0;
   private unlocked = false;
-  private lastStepSfxAt = 0;
+  private lastSfxTimestamps = new Map<string, number>();
+
+  private get musicVolume(): number {
+    return this.rawMusicVolume * this.masterVolume;
+  }
+
+  private get sfxVolume(): number {
+    return this.rawSfxVolume * this.masterVolume;
+  }
+
+  private nowMs(): number {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  private canPlayCategory(category: string, minIntervalMs: number): boolean {
+    const now = this.nowMs();
+    const prev = this.lastSfxTimestamps.get(category) ?? -99999;
+    if (now - prev < minIntervalMs) return false;
+    this.lastSfxTimestamps.set(category, now);
+    return true;
+  }
+
+  private jitterPitch(baseFreq: number, pct = 0.1): number {
+    return baseFreq * (1 + (Math.random() * 2 - 1) * pct);
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -83,8 +108,9 @@ class SoundEngine {
   }
 
   public applySettings(settings: GameSettings): void {
-    this.musicVolume = settings.musicVolume;
-    this.sfxVolume = settings.sfxVolume;
+    this.masterVolume = Math.max(0, Math.min(1, settings.masterVolume ?? 1));
+    this.rawMusicVolume = Math.max(0, Math.min(1, settings.musicVolume));
+    this.rawSfxVolume = Math.max(0, Math.min(1, settings.sfxVolume));
     if (this.musicVolume <= 0.01 && this.musicMode !== 'none') {
       this.stopMusic();
     }
@@ -122,6 +148,7 @@ class SoundEngine {
   }
 
   public playClick(): void {
+    if (!this.canPlayCategory('click', 35)) return;
     this.playTone(540, 720, 0.06, 'triangle', 0.18);
   }
 
@@ -132,27 +159,40 @@ class SoundEngine {
   }
 
   public playStep(): void {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - this.lastStepSfxAt < 210) return;
-    this.lastStepSfxAt = now;
-    this.playTone(135 + Math.random() * 25, 85, 0.045, 'sine', 0.06);
+    if (!this.canPlayCategory('step', 195)) return;
+    this.playTone(this.jitterPitch(145, 0.1), 85, 0.045, 'sine', 0.055);
   }
 
   public playAttack(): void {
-    this.playTone(430, 175, 0.09, 'triangle', 0.24);
+    if (!this.canPlayCategory('attack', 55)) return;
+    this.playTone(this.jitterPitch(430, 0.1), this.jitterPitch(175, 0.08), 0.09, 'triangle', 0.23);
+  }
+
+  public playMiss(): void {
+    if (!this.canPlayCategory('miss', 65)) return;
+    this.playTone(this.jitterPitch(360, 0.1), 135, 0.075, 'sine', 0.12);
+    this.playTone(this.jitterPitch(620, 0.08), 260, 0.055, 'triangle', 0.06, 0.01);
   }
 
   public playHit(critical = false): void {
+    if (!this.canPlayCategory(critical ? 'crit' : 'hit', 45)) return;
     if (critical) {
-      this.playTone(230, 82, 0.15, 'sawtooth', 0.28);
-      this.playTone(640, 920, 0.12, 'square', 0.16, 0.02);
+      this.playTone(this.jitterPitch(235, 0.08), 82, 0.15, 'sawtooth', 0.28);
+      this.playTone(this.jitterPitch(660, 0.08), 940, 0.12, 'square', 0.16, 0.02);
     } else {
-      this.playTone(190, 75, 0.11, 'square', 0.22);
+      this.playTone(this.jitterPitch(192, 0.1), 76, 0.11, 'square', 0.22);
     }
   }
 
+  public playHeavyHit(): void {
+    if (!this.canPlayCategory('heavy_hit', 55)) return;
+    this.playTone(this.jitterPitch(175, 0.08), 54, 0.19, 'sawtooth', 0.3);
+    this.playTone(this.jitterPitch(580, 0.08), 860, 0.13, 'triangle', 0.18, 0.015);
+  }
+
   public playShieldBlock(): void {
-    this.playTone(480, 720, 0.08, 'triangle', 0.22);
+    if (!this.canPlayCategory('shield', 60)) return;
+    this.playTone(this.jitterPitch(480, 0.08), 720, 0.08, 'triangle', 0.22);
     this.playTone(960, 620, 0.11, 'sine', 0.16, 0.02);
   }
 
@@ -162,22 +202,49 @@ class SoundEngine {
   }
 
   public playFireImpact(): void {
-    this.playTone(170, 52, 0.24, 'sawtooth', 0.3);
-    this.playTone(420, 120, 0.18, 'triangle', 0.22, 0.02);
+    if (!this.canPlayCategory('fire_impact', 65)) return;
+    this.playTone(170, 52, 0.24, 'sawtooth', 0.28);
+    this.playTone(420, 120, 0.18, 'triangle', 0.2, 0.02);
   }
 
   public playHealPulse(): void {
+    if (!this.canPlayCategory('heal', 120)) return;
     this.playTone(587.33, 880, 0.14, 'sine', 0.16);
   }
 
   public playCombo(comboCount: number): void {
-    if (comboCount < 2) return;
+    if (comboCount < 2 || !this.canPlayCategory('combo', 70)) return;
     const base = Math.min(1100, 440 + (comboCount - 2) * 85);
-    this.playTone(base, base * 1.25, 0.09, 'triangle', 0.16, 0.03);
+    this.playTone(base, base * 1.25, 0.09, 'triangle', 0.15, 0.03);
   }
 
   public playDodge(): void {
-    this.playTone(300, 620, 0.11, 'sine', 0.2);
+    if (!this.canPlayCategory('dodge', 75)) return;
+    this.playTone(this.jitterPitch(305, 0.1), this.jitterPitch(620, 0.08), 0.11, 'sine', 0.2);
+  }
+
+  public playPerfectDodge(): void {
+    if (!this.canPlayCategory('perfect_dodge', 250)) return;
+    this.playTone(523.25, 783.99, 0.12, 'sine', 0.22, 0);
+    this.playTone(783.99, 1318.5, 0.18, 'triangle', 0.2, 0.05);
+  }
+
+  public playUltimate(): void {
+    if (!this.canPlayCategory('ultimate', 200)) return;
+    this.playTone(220, 620, 0.24, 'sawtooth', 0.24, 0);
+    this.playTone(440, 980, 0.28, 'triangle', 0.22, 0.05);
+  }
+
+  public playKnockout(): void {
+    if (!this.canPlayCategory('ko', 400)) return;
+    this.playTone(170, 46, 0.36, 'sawtooth', 0.34, 0);
+    this.playTone(880, 660, 0.24, 'sine', 0.24, 0.06);
+  }
+
+  public playLowHpWarning(): void {
+    if (!this.canPlayCategory('low_hp', 1050)) return;
+    this.playTone(88, 52, 0.09, 'sine', 0.14, 0);
+    this.playTone(82, 48, 0.11, 'sine', 0.11, 0.14);
   }
 
   public playSkill(skillId?: CombatSkillId): void {

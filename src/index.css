@@ -57,3 +57,16 @@
   background: rgba(120, 90, 50, 0.25);
   border-radius: 999px;
 }
+
+/* High-contrast keyboard focus indicator across all menus and modals */
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[data-kb-focused="true"] {
+  outline: 3px solid #f59e0b !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.42), 0 6px 18px rgba(0, 0, 0, 0.4) !important;
+}
+

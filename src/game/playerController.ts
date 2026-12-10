@@ -17,6 +17,7 @@ export class PlayerController {
       out.attackQueued = false;
       out.normalAttackHeld = false;
       out.dodgeQueued = false;
+      out.dodgeHeld = false;
       out.skillSlotsQueued.length = 0;
       return;
     }
@@ -29,6 +30,7 @@ export class PlayerController {
       out.attackQueued = actions.attack;
       out.normalAttackHeld = actions.normalAttackHeld;
       out.dodgeQueued = actions.dodge;
+      out.dodgeHeld = actions.dodgeHeld;
     } else {
       manager.getPlayer2MovementVector(this.moveVec);
       const actions = manager.drainPlayer2Actions(this.drainedSkills);
@@ -37,6 +39,7 @@ export class PlayerController {
       out.attackQueued = actions.attack;
       out.normalAttackHeld = actions.normalAttackHeld;
       out.dodgeQueued = actions.dodge;
+      out.dodgeHeld = actions.dodgeHeld;
     }
 
     out.skillSlotsQueued.length = 0;
@@ -52,6 +55,7 @@ export class PlayerController {
       out.attackQueued = false;
       out.normalAttackHeld = false;
       out.dodgeQueued = false;
+      out.dodgeHeld = false;
       out.skillSlotsQueued.length = 0;
       return;
     }
@@ -60,6 +64,7 @@ export class PlayerController {
     out.attackQueued = input.attackQueued;
     out.normalAttackHeld = Boolean(input.normalAttackHeld);
     out.dodgeQueued = input.dodgeQueued;
+    out.dodgeHeld = Boolean(input.dodgeHeld);
     out.skillSlotsQueued.length = 0;
     if (input.skillSlotsQueued && input.skillSlotsQueued.length > 0) {
       for (let i = 0; i < input.skillSlotsQueued.length; i++) {

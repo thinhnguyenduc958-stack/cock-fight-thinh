@@ -1,4 +1,4 @@
-import {AI_DIFFICULTY_MAP} from '../data/roosters';
+import {AI_DIFFICULTY_MAP, getHeroCombatProfile} from '../data/roosters';
 import {createEmptySkillTree, getEffectiveCombatStats} from '../data/progression';
 import {
   AIDifficulty,
@@ -28,7 +28,11 @@ import {
   updateFighterAnimState,
   updateFighterTimers,
 } from './combatSystem';
-import {recalculateFighterStats, stepAiEquipmentShopping} from './equipmentSystem';
+import {
+  recalculateFighterStats,
+  stepAiEquipmentShopping,
+  stepAutoBuyEquipment,
+} from './equipmentSystem';
 import {getMatchExpForNextLevel, stepAiSkillUpgrades} from './levelSystem';
 import {
   createInitialBoss,
@@ -98,9 +102,11 @@ function createFighter(
   statScale: number,
   startX: number,
   startY: number,
-  startAngle: number
+  startAngle: number,
+  autoBuyEnabled: boolean
 ): Fighter {
   const effective = getEffectiveCombatStats(rooster.id, skillTree);
+  const profile = getHeroCombatProfile(rooster.id);
   const maxHp = Math.round(effective.maxHp * statScale);
   const maxEnergy = effective.maxEnergy;
   const slots = createSkillSlots(rooster, characterSkillLevels, legacySkillLevels);
@@ -121,9 +127,15 @@ function createFighter(
     radius: FIGHTER_RADIUS,
     hp: maxHp,
     displayHp: maxHp,
+    displayHpDelayTimer: 0,
     maxHp,
     energy: Math.round(maxEnergy * 0.55),
     maxEnergy,
+    rage: 0,
+    maxRage: 100,
+    rageHitCooldown: 0,
+    rageHurtCooldown: 0,
+    perfectDodgeCooldown: 0,
     baseCombatStats: {
       attackDamage: baseAttack,
       maxHp,
@@ -156,7 +168,7 @@ function createFighter(
     matchLevel: 1,
     matchExp: 0,
     matchExpToNext: getMatchExpForNextLevel(1),
-    skillPoints: 1,
+    skillPoints: 0,
 
     gold: 400,
     goldEarnedTotal: 400,
@@ -165,6 +177,7 @@ function createFighter(
     dodgeGoldCooldown: 0,
     achievedMilestones: [],
     inventory: [],
+    autoBuyEnabled,
 
     immortalShieldCooldown: 0,
     phoenixReviveCooldown: 0,
@@ -183,13 +196,13 @@ function createFighter(
     recentDamageTaken: 0,
     comboDecayTimer: 0,
     attackCooldown: 0,
-    attackCooldownMax: 0.33,
+    attackCooldownMax: profile.attackCycleSec,
     attackWindup: 0,
     attackActive: 0,
     attackHasHit: false,
     normalAttackStep: 0,
     normalComboResetTimer: 0,
-    normalAttackCycleDuration: 0.33,
+    normalAttackCycleDuration: profile.attackCycleSec,
     comboCount: 0,
     comboResetTimer: 0,
     lastComboAction: null,
@@ -200,6 +213,7 @@ function createFighter(
     dodgeCooldownMax: 0,
     dodgeTimer: 0,
     dodgeInvulnTimer: 0,
+    dodgeIFrameCooldown: 0,
     dodgeCounterTimer: 0,
     dodgeDirX: 0,
     dodgeDirY: 0,
@@ -337,7 +351,8 @@ export function createArenaWorld(
     1,
     p1StartX,
     p1StartY,
-    p1StartAngle
+    p1StartAngle,
+    mode !== 'TRAINING'
   );
 
   const enemy = createFighter(
@@ -349,8 +364,15 @@ export function createArenaWorld(
     p2StatScale,
     p2StartX,
     p2StartY,
-    p2StartAngle
+    p2StartAngle,
+    mode === 'LOCAL_2P'
   );
+
+  if (mode === 'TRAINING') {
+    player.gold = 9999;
+    enemy.gold = 9999;
+    enemy.aiShopTimer = 9999;
+  }
 
   return {
     mode,
@@ -381,6 +403,7 @@ export function createArenaWorld(
     trails: [],
     trailPool: [],
     floatingTexts: [],
+    floatingTextPool: [],
     slashes: [],
     shockwaves: [],
     shockwavePool: [],
@@ -389,6 +412,7 @@ export function createArenaWorld(
     camera: createInitialCamera(ARENA_CENTER_X, ARENA_CENTER_Y),
     shakeTimer: 0,
     shakeIntensity: 0,
+    hitStopTimer: 0,
     slowMoTimer: 0,
     crowdExcitementTimer: 0,
     koPendingWinner: null,
@@ -397,6 +421,8 @@ export function createArenaWorld(
       damageDealt: 0,
       damageTaken: 0,
       hitsLanded: 0,
+      attacksAttempted: 0,
+      ultimatesUsed: 0,
       dodgesDone: 0,
       skillsUsed: 0,
       maxCombo: 0,
@@ -405,6 +431,8 @@ export function createArenaWorld(
       runesCollected: 0,
       p2DamageDealt: 0,
       p2HitsLanded: 0,
+      p2AttacksAttempted: 0,
+      p2UltimatesUsed: 0,
       p2DodgesDone: 0,
       p2SkillsUsed: 0,
       p2MaxCombo: 0,
@@ -417,7 +445,12 @@ export function createArenaWorld(
     adaptiveScale: 1,
     reduceShake,
     reduceFlash,
+    screenShakeEnabled: !reduceShake,
+    reducedMotion: false,
+    hitFlashIntensity: reduceFlash ? 0.35 : 1,
     vibrationEnabled,
+    trainingDummyMode: mode === 'TRAINING' ? 'IDLE' : undefined,
+    showHitboxes: false,
     winner: null,
   };
 }
@@ -428,6 +461,7 @@ const p1CmdScratch: FighterCommand = {
   attackQueued: false,
   normalAttackHeld: false,
   dodgeQueued: false,
+  dodgeHeld: false,
   skillSlotsQueued: [],
 };
 
@@ -437,6 +471,7 @@ const p2CmdScratch: FighterCommand = {
   attackQueued: false,
   normalAttackHeld: false,
   dodgeQueued: false,
+  dodgeHeld: false,
   skillSlotsQueued: [],
 };
 
@@ -498,7 +533,25 @@ export function stepArenaWorld(
     return;
   }
 
-  const dt = baseDt;
+  // Hit-Stop (tactile impact freeze <= 115ms) pauses combat simulation while keeping shake/flash responsive
+  if (world.hitStopTimer > 0) {
+    world.hitStopTimer = Math.max(0, world.hitStopTimer - baseDt);
+    if (world.shakeTimer > 0) {
+      world.shakeTimer = Math.max(0, world.shakeTimer - baseDt);
+      if (world.shakeTimer === 0) world.shakeIntensity = 0;
+    }
+    if (world.screenFlash) {
+      world.screenFlash.life -= baseDt;
+      if (world.screenFlash.life <= 0) world.screenFlash = null;
+    }
+    return;
+  }
+
+  let dt = baseDt;
+  if (world.slowMoTimer > 0) {
+    world.slowMoTimer = Math.max(0, world.slowMoTimer - baseDt);
+    dt = baseDt * 0.45;
+  }
   world.elapsedTime += dt;
   world.stats.durationSec = world.elapsedTime;
   world.crowdExcitementTimer = Math.max(0, world.crowdExcitementTimer - dt);
@@ -506,13 +559,44 @@ export function stepArenaWorld(
   updateFighterTimers(world, player, dt);
   updateFighterTimers(world, enemy, dt);
 
-  // Player 1 controller -> CombatSystem
+  // Player 1 controller -> CombatSystem + Auto Buy
   PlayerController.fromInputState(input, p1CmdScratch);
   applyFighterCommand(world, player, enemy, p1CmdScratch);
+  stepAutoBuyEquipment(world, player);
 
-  // Player 2 (Local 2P / Online) OR AIController (Player vs AI) -> Shared CombatSystem
-  if (world.mode === 'LOCAL_2P' || world.mode === 'ONLINE') {
+  // Player 2 (Local 2P) OR Training Dummy OR AIController (Player vs AI) -> Shared CombatSystem
+  if (world.mode === 'LOCAL_2P') {
     PlayerController.fromInputState(p2Input, p2CmdScratch);
+    stepAutoBuyEquipment(world, enemy);
+  } else if (world.mode === 'TRAINING') {
+    const dummyMode = world.trainingDummyMode ?? 'IDLE';
+    if (dummyMode === 'AI') {
+      aiControllers.NORMAL.decide(world, dt, p2CmdScratch);
+    } else if (dummyMode === 'MOVE') {
+      const targetX = ARENA_CENTER_X + 125 + Math.cos(world.elapsedTime * 1.4) * 55;
+      const targetY = ARENA_CENTER_Y + Math.sin(world.elapsedTime * 2.1) * 145;
+      const mdx = targetX - enemy.x;
+      const mdy = targetY - enemy.y;
+      const mdist = Math.hypot(mdx, mdy);
+      p2CmdScratch.moveX = mdist > 8 ? mdx / mdist : 0;
+      p2CmdScratch.moveY = mdist > 8 ? mdy / mdist : 0;
+      p2CmdScratch.attackQueued = false;
+      p2CmdScratch.normalAttackHeld = false;
+      p2CmdScratch.dodgeQueued = false;
+      p2CmdScratch.dodgeHeld = false;
+      p2CmdScratch.skillSlotsQueued.length = 0;
+    } else {
+      p2CmdScratch.moveX = 0;
+      p2CmdScratch.moveY = 0;
+      p2CmdScratch.attackQueued = false;
+      p2CmdScratch.normalAttackHeld = false;
+      p2CmdScratch.dodgeQueued = false;
+      p2CmdScratch.dodgeHeld = false;
+      p2CmdScratch.skillSlotsQueued.length = 0;
+    }
+    if (enemy.hp < enemy.maxHp && enemy.comboDecayTimer <= 0 && enemy.recentDamageTaken <= 0) {
+      enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.maxHp * 0.45 * dt);
+    }
   } else {
     aiControllers[world.aiDifficulty].decide(world, dt, p2CmdScratch);
     stepAiEquipmentShopping(world, world.aiDifficulty);
@@ -544,7 +628,7 @@ export function stepArenaWorld(
 
   stepVfxWorld(world, dt, ARENA_CENTER_X, ARENA_CENTER_Y);
 
-  if (!world.koPendingWinner && (enemy.hp <= 0 || player.hp <= 0)) {
+  if (world.mode !== 'TRAINING' && !world.koPendingWinner && (enemy.hp <= 0 || player.hp <= 0)) {
     world.koPendingWinner = enemy.hp <= 0 ? 'player' : 'enemy';
     world.slowMoTimer = 0.48;
   }

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {AlertCircle, ArrowLeft, ArrowUpCircle, Check, Coins, Lock, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../data/progression';
 import {ROOSTERS} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {CombatSkillId, PlayerProgress, RoosterId, SkillStatKey} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon, SkillStatIcon} from './SkillIcon';
@@ -81,9 +82,16 @@ export function SkillUpgradeScreen({
   onUpgradeCharacterSkill,
   onBack,
 }: SkillUpgradeScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [targetId, setTargetId] = useState<RoosterId>(progress.selectedRoosterId);
   const [flashKey, setFlashKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack,
+  });
 
   const rooster = ROOSTERS.find((r) => r.id === targetId) || ROOSTERS[0];
   const isUnlocked = progress.unlockedRoosters.includes(rooster.id);
@@ -106,7 +114,10 @@ export function SkillUpgradeScreen({
   };
 
   return (
-    <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       {/* Header */}
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3">
         <button
@@ -305,11 +316,11 @@ export function SkillUpgradeScreen({
           })}
         </section>
 
-        {/* 6 Signature Skills Upgrade (J, K, L, U, I, O) */}
+        {/* 5 Signature Skills Upgrade (K, L, U, I, O) */}
         <section className="space-y-2.5 pt-1">
           <h3 className="font-display text-base font-extrabold text-stone-800 flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-amber-600" />
-            <span>Bộ 6 Kỹ Năng Riêng — {rooster.name} (J K L U I O)</span>
+            <span>Bộ 5 Kỹ Năng Riêng — {rooster.name} (K L U I O · Đánh J)</span>
           </h3>
 
           {getRoosterSkills(rooster.id).map((def) => {
@@ -322,10 +333,7 @@ export function SkillUpgradeScreen({
             const canAfford = progress.coins >= cost;
             const flashId = `skill_${def.id}`;
             const isFlashing = flashKey === flashId;
-            const effectiveCd =
-              def.slotIndex === 0
-                ? def.cooldown
-                : Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.22);
+            const effectiveCd = Math.max(def.cooldown * 0.78, def.cooldown - (lv - 1) * 0.22);
 
             return (
               <div
@@ -355,7 +363,7 @@ export function SkillUpgradeScreen({
                         <span className="text-[10px] font-bold text-stone-500">
                           Lv.{lv}/{MAX_COMBAT_SKILL_LEVEL}
                         </span>
-                        {def.slotIndex === 5 && (
+                        {def.slotIndex === 4 && (
                           <span className="text-[10px] font-extrabold text-orange-700">
                             · Tuyệt Chiêu Cuối
                           </span>

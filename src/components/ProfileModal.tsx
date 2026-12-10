@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {
   Check,
   Coins,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ROOSTER_MAP} from '../data/roosters';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {PlayerProfileSummary, PlayerProgress} from '../types/game';
 
 interface ProfileModalProps {
@@ -39,11 +40,18 @@ export function ProfileModal({
   onRenameProfile,
   onDeleteProfile,
 }: ProfileModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<'profiles' | 'history'>(initialTab);
   const [newName, setNewName] = useState('');
   const [editingName, setEditingName] = useState(false);
   const [renameValue, setRenameValue] = useState(progress.username);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useKeyboardNavigation({
+    containerRef: modalRef,
+    active: open,
+    onBack: onClose,
+  });
 
   if (!open) return null;
 
@@ -65,6 +73,7 @@ export function ProfileModal({
 
   return (
     <div
+      ref={modalRef}
       className="absolute inset-0 z-50 bg-stone-950/70 backdrop-blur-[2px] flex items-center justify-center p-3"
       role="dialog"
       aria-modal="true"

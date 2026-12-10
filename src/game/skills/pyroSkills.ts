@@ -6,33 +6,14 @@ import {
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const PYRO_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'PYRO_J_HOA_TRAO',
-      roosterId: 'pyro',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Hỏa Trảo',
-      shortDesc: 'Lao trảo rực lửa & +14 nội năng',
-      description: 'Lao vung song trảo bùng lửa tầm ngắn, gây sát thương cao và hồi +14 nội năng khi trúng.',
-      archetype: 'melee',
-      iconId: 'claw_fire',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 3.0,
-      telegraphDuration: 0.06,
-      damageMultiplier: 1.36,
-      accentColor: '#F97316',
-      secondaryColor: '#FDE047',
-    },
-    {
       id: 'PYRO_K_HOA_CAU',
       roosterId: 'pyro',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Hỏa Cầu',
       shortDesc: 'Bắn cầu lửa nổ lan',
@@ -50,7 +31,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
     {
       id: 'PYRO_L_LIET_DIEM',
       roosterId: 'pyro',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Liệt Diệm',
       shortDesc: 'Lao rực lửa để lại thảm cháy',
@@ -68,7 +49,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
     {
       id: 'PYRO_U_HOA_VU',
       roosterId: 'pyro',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Hỏa Vũ',
       shortDesc: 'Mưa lông vũ thiên thạch vùng rộng',
@@ -85,7 +66,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
     {
       id: 'PYRO_I_LONG_VIEM',
       roosterId: 'pyro',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Long Viêm',
       shortDesc: 'Hơi thở rồng lửa hình nón',
@@ -103,14 +84,14 @@ export const PYRO_SKILLS: CharacterSkillModule = {
     {
       id: 'PYRO_O_PHUONG_HOANG',
       roosterId: 'pyro',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Phượng Hoàng',
-      shortDesc: 'Tuyệt kỹ lao bùng nổ + tái sinh nhẹ',
-      description: 'Dang cánh Phượng Hoàng lao xuống tạo đại vụ nổ lửa khổng lồ và hồi 10% máu tối đa.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: lao bùng nổ + tái sinh nhẹ',
+      description: 'Yêu cầu 100 Nộ. Dang cánh Phượng Hoàng lao xuống tạo đại vụ nổ lửa khổng lồ và hồi 10% máu tối đa.',
       archetype: 'ultimate',
       iconId: 'phoenix_dive',
-      energyCost: 58,
+      energyCost: 0,
       cooldown: 14.0,
       telegraphDuration: 0.42,
       damageMultiplier: 2.95,
@@ -129,19 +110,6 @@ export const PYRO_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Hỏa Trảo (Skill 1 burst claw lunge)
-        triggerSkill1LungeStrike(ctx, {
-          reach: 112,
-          lungeImpulse: 215,
-          knockback: 260,
-          slashColor: '#F97316',
-          coreColor: '#FEF08A',
-          particleKind: 'ember',
-          sfx: 'attack_fire',
-        });
-        break;
-      }
-      case 1: {
         // K: Hỏa Cầu (fireball projectile)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.12;
@@ -171,7 +139,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('fire_orb');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Liệt Diệm (flame dash leaving burning trail)
         actor.angle = aimAngle;
         actor.dashTimer = 0.28;
@@ -193,7 +161,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('fire_dash');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Hỏa Vũ (telegraphed meteor rain zone)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.16;
@@ -223,7 +191,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_fire');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Long Viêm (telegraphed dragon flame cone)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.34;
@@ -252,7 +220,7 @@ export const PYRO_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_fire');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Phượng Hoàng (ultimate dive + rebirth explosion)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.25;

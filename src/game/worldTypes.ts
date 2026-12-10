@@ -24,6 +24,8 @@ import {
 } from '../types/game';
 import {VfxWorld} from './vfxEngine';
 
+export type TrainingDummyBehavior = 'IDLE' | 'MOVE' | 'AI';
+
 export const WORLD_WIDTH = 720;
 export const WORLD_HEIGHT = 820;
 export const ARENA_CENTER_X = WORLD_WIDTH / 2;
@@ -37,6 +39,7 @@ export interface FighterCommand {
   attackQueued: boolean;
   normalAttackHeld: boolean;
   dodgeQueued: boolean;
+  dodgeHeld?: boolean;
   skillSlotsQueued: number[];
 }
 
@@ -46,7 +49,8 @@ export interface InputState {
   attackQueued: boolean;
   normalAttackHeld?: boolean;
   dodgeQueued: boolean;
-  skillSlotQueued: number | null; // 0..5 (J, K, L, U, I, O)
+  dodgeHeld?: boolean;
+  skillSlotQueued: number | null; // 0..4 (K, L, U, I, O)
   skillSlotsQueued?: number[];
 }
 
@@ -79,6 +83,7 @@ export interface ArenaWorld extends VfxWorld {
   trails: TrailNode[];
   trailPool: TrailNode[];
   floatingTexts: FloatingText[];
+  floatingTextPool: FloatingText[];
   slashes: SlashEffect[];
   shockwaves: ShockwaveEffect[];
   shockwavePool: ShockwaveEffect[];
@@ -87,6 +92,7 @@ export interface ArenaWorld extends VfxWorld {
   camera: CameraState;
   shakeTimer: number;
   shakeIntensity: number;
+  hitStopTimer: number;
   slowMoTimer: number;
   crowdExcitementTimer: number;
   koPendingWinner: 'player' | 'enemy' | null;
@@ -96,6 +102,11 @@ export interface ArenaWorld extends VfxWorld {
   adaptiveScale: number;
   reduceShake: boolean;
   reduceFlash: boolean;
+  screenShakeEnabled: boolean;
+  reducedMotion: boolean;
+  hitFlashIntensity: number;
   vibrationEnabled: boolean;
+  trainingDummyMode?: TrainingDummyBehavior;
+  showHitboxes?: boolean;
   winner: 'player' | 'enemy' | null;
 }

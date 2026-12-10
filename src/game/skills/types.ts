@@ -42,7 +42,6 @@ export interface CharacterSkillModule {
     CharacterSkillDef,
     CharacterSkillDef,
     CharacterSkillDef,
-    CharacterSkillDef,
   ];
   execute: (ctx: SkillExecutionContext) => void;
 }

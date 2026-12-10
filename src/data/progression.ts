@@ -19,6 +19,7 @@ import {
   ARENA_MAPS,
   ARENA_TIERS,
   COMBAT_SKILLS,
+  getHeroCombatProfile,
   ROOSTER_MAP,
   ROOSTERS,
 } from './roosters';
@@ -206,14 +207,6 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     rewardCoins: 400,
     checkValue: (p) => p.career.bossSlainTotal ?? 0,
   },
-  {
-    id: 'ach_online_3',
-    title: 'Chiến Thần Đấu Trường Online',
-    description: 'Giành 3 chiến thắng trong chế độ Online PvP 1v1',
-    target: 3,
-    rewardCoins: 500,
-    checkValue: (p) => p.career.onlineWins ?? 0,
-  },
 ];
 
 function createEmptyUpgrades(): Record<RoosterId, RoosterUpgrades> {
@@ -340,6 +333,7 @@ export function createDefaultProgress(
     skillLevels: createDefaultSkillLevels(),
     characterSkillLevels: createDefaultCharacterSkillLevels(),
     settings: {
+      masterVolume: 1,
       musicVolume: 0.45,
       sfxVolume: 0.75,
       vibration: true,
@@ -347,7 +341,12 @@ export function createDefaultProgress(
       layoutMode: 'auto',
       reduceShake: false,
       reduceFlash: false,
+      screenShakeEnabled: true,
+      reducedMotion: false,
+      hitFlashIntensity: 1,
+      lowHpWarningEnabled: true,
       showPerformanceHud: false,
+      p2KeyScheme: 'numpad',
     },
     daily: {
       dateKey: getTodayKey(),
@@ -586,6 +585,10 @@ function normalizeProgress(
     skillLevels,
     characterSkillLevels,
     settings: {
+      masterVolume:
+        typeof parsed.settings?.masterVolume === 'number'
+          ? Math.min(1, Math.max(0, parsed.settings.masterVolume))
+          : 1,
       musicVolume:
         typeof parsed.settings?.musicVolume === 'number'
           ? Math.min(1, Math.max(0, parsed.settings.musicVolume))
@@ -618,10 +621,30 @@ function normalizeProgress(
         typeof parsed.settings?.reduceFlash === 'boolean'
           ? parsed.settings.reduceFlash
           : false,
+      screenShakeEnabled:
+        typeof parsed.settings?.screenShakeEnabled === 'boolean'
+          ? parsed.settings.screenShakeEnabled
+          : !(typeof parsed.settings?.reduceShake === 'boolean' && parsed.settings.reduceShake),
+      reducedMotion:
+        typeof parsed.settings?.reducedMotion === 'boolean'
+          ? parsed.settings.reducedMotion
+          : false,
+      hitFlashIntensity:
+        typeof parsed.settings?.hitFlashIntensity === 'number'
+          ? Math.min(1, Math.max(0, parsed.settings.hitFlashIntensity))
+          : parsed.settings?.reduceFlash
+            ? 0.35
+            : 1,
+      lowHpWarningEnabled:
+        typeof parsed.settings?.lowHpWarningEnabled === 'boolean'
+          ? parsed.settings.lowHpWarningEnabled
+          : true,
       showPerformanceHud:
         typeof parsed.settings?.showPerformanceHud === 'boolean'
           ? parsed.settings.showPerformanceHud
           : false,
+      p2KeyScheme:
+        parsed.settings?.p2KeyScheme === 'compact' ? 'compact' : 'numpad',
     },
     daily:
       dailyMatchesDate && parsed.daily
@@ -889,11 +912,13 @@ export function getEffectiveCombatStats(
   armor: number;
   damageReduction: number;
   moveSpeed: number;
+  attackRate: number;
   maxEnergy: number;
   critChance: number;
   energyRegen: number;
 } {
   const base = ROOSTER_MAP[roosterId].baseStats;
+  const profile = getHeroCombatProfile(roosterId);
   // Balanced for 1,500 - 2,000 base HP, MOBA equipment scaling, and 2 - 4 minute dynamic matches
   const maxHp = Math.min(2000, Math.max(1500, Math.round(1220 + base.defense * 36 + skillTree.defense * 18)));
   return {
@@ -902,6 +927,7 @@ export function getEffectiveCombatStats(
     armor: Math.round(base.defense * 0.8 + skillTree.defense * 1.2),
     damageReduction: Math.min(0.28, base.defense * 0.004 + skillTree.defense * 0.008),
     moveSpeed: Math.round(192 + base.speed * 6.8 + skillTree.speed * 7.2),
+    attackRate: Number((1 / profile.attackCycleSec).toFixed(1)),
     maxEnergy: Math.round(100 + base.energy * 2.2 + skillTree.stamina * 6),
     critChance: Math.min(0.36, 0.1 + skillTree.critical * 0.02),
     energyRegen: Number((5.2 + base.energy * 0.16 + skillTree.recovery * 0.45).toFixed(1)),
@@ -1049,9 +1075,6 @@ export function applyMatchOutcome(
       bossSlainTotal: (progress.career.bossSlainTotal ?? 0) + (result.stats.bossSlain ?? 0),
       runesCollectedTotal:
         (progress.career.runesCollectedTotal ?? 0) + (result.stats.runesCollected ?? 0),
-      onlineWins:
-        (progress.career.onlineWins ?? 0) +
-        (result.mode === 'ONLINE' && result.victory ? 1 : 0),
     },
     matchHistory: [historyEntry, ...(progress.matchHistory || [])].slice(0, MAX_MATCH_HISTORY),
   };

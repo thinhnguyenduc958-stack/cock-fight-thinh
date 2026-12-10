@@ -6,33 +6,14 @@ import {
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const SOLAR_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'SOLAR_J_NHAT_TRAO',
-      roosterId: 'solar',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Nhật Trảo',
-      shortDesc: 'Trảo hoàng kim hồi máu & +14 nội năng',
-      description: 'Vung trảo thái dương chói lòa, hồi nhẹ 2.5% HP và +14 nội năng khi đánh trúng.',
-      archetype: 'melee',
-      iconId: 'claw_solar',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 2.9,
-      telegraphDuration: 0.06,
-      damageMultiplier: 1.34,
-      accentColor: '#F59E0B',
-      secondaryColor: '#FEF08A',
-    },
-    {
       id: 'SOLAR_K_QUANG_CAU',
       roosterId: 'solar',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Quang Cầu',
       shortDesc: 'Cầu ánh sáng bùng nổ tia sao',
@@ -49,7 +30,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
     {
       id: 'SOLAR_L_THAI_DUONG_BUOC',
       roosterId: 'solar',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Thái Dương Bước',
       shortDesc: 'Lướt ánh sáng + tăng tốc nhanh',
@@ -67,7 +48,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
     {
       id: 'SOLAR_U_HAO_QUANG',
       roosterId: 'solar',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Hào Quang',
       shortDesc: 'Hồi phục 16% HP (tối đa 3 lần/trận)',
@@ -86,7 +67,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
     {
       id: 'SOLAR_I_TIA_CUC_QUANG',
       roosterId: 'solar',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Tia Cực Quang',
       shortDesc: 'Chiếu luồng tia nắng xuyên thẳng',
@@ -104,14 +85,14 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
     {
       id: 'SOLAR_O_THAN_DIEU',
       roosterId: 'solar',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Thần Điểu',
-      shortDesc: 'Tuyệt kỹ Nhật Viêm hoàng kim toàn diện',
-      description: 'Triệu hồi ấn ký Vua Mặt Trời phát nổ ánh sáng cực đại kèm giáp ánh sáng 2 giây.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: Nhật Viêm hoàng kim toàn diện',
+      description: 'Yêu cầu 100 Nộ. Triệu hồi ấn ký Vua Mặt Trời phát nổ ánh sáng cực đại kèm giáp ánh sáng 2 giây.',
       archetype: 'ultimate',
       iconId: 'sunbird_nova',
-      energyCost: 58,
+      energyCost: 0,
       cooldown: 14.0,
       telegraphDuration: 0.42,
       damageMultiplier: 2.9,
@@ -130,22 +111,6 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Nhật Trảo (Skill 1 radiant strike)
-        const hit = triggerSkill1LungeStrike(ctx, {
-          reach: 114,
-          lungeImpulse: 215,
-          knockback: 235,
-          slashColor: '#F59E0B',
-          coreColor: '#FFFBEB',
-          particleKind: 'star',
-          sfx: 'attack_solar',
-        });
-        if (hit) {
-          ctx.applyHeal(actor, Math.max(12, Math.round(actor.maxHp * 0.025)));
-        }
-        break;
-      }
-      case 1: {
         // K: Quang Cầu
         actor.angle = aimAngle;
         actor.castLockTimer = 0.1;
@@ -174,7 +139,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('solar_orb');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Thái Dương Bước
         actor.angle = aimAngle;
         actor.dashTimer = 0.25;
@@ -195,9 +160,9 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('solar_dash');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Hào Quang (3-pulse heal + gentle knockback ring)
-        const lv = actor.skills[3]?.level ?? 1;
+        const lv = actor.skills[2]?.level ?? 1;
         const healPct = 0.16 + (lv - 1) * 0.015;
         const totalHeal = Math.round(actor.maxHp * healPct);
         const firstPulse = Math.max(10, Math.round(totalHeal * 0.4));
@@ -216,7 +181,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('solar_heal');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Tia Cực Quang (telegraphed solar beam line)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.34;
@@ -245,7 +210,7 @@ export const SOLAR_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_solar');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Thần Điểu (Solar Sunbird Nova ultimate)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.28;

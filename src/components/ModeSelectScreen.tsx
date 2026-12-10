@@ -1,7 +1,9 @@
-import {ArrowLeft, Bot, Globe, MapPin, Play, Shield, Swords, Users} from 'lucide-react';
+import {useRef} from 'react';
+import {ArrowLeft, Bot, MapPin, Play, Shield, Swords, Target, Users} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {AI_DIFFICULTIES, ARENA_MAPS, ROOSTER_MAP} from '../data/roosters';
 import {ResolvedLayout} from '../hooks/useDeviceLayout';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {AIDifficulty, ArenaMapId, PlayerProgress} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 
@@ -12,8 +14,8 @@ interface ModeSelectScreenProps {
   onSelectDifficulty: (diff: AIDifficulty) => void;
   onSelectMap: (mapId: ArenaMapId) => void;
   onStartAI: () => void;
+  onStartTraining?: () => void;
   onGoToLocal2PSetup: () => void;
-  onGoToOnlineLobby?: () => void;
   onChangeRooster: () => void;
   onBack: () => void;
 }
@@ -25,19 +27,30 @@ export function ModeSelectScreen({
   onSelectDifficulty,
   onSelectMap,
   onStartAI,
+  onStartTraining,
   onGoToLocal2PSetup,
-  onGoToOnlineLobby,
   onChangeRooster,
   onBack,
 }: ModeSelectScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const playerRooster = ROOSTER_MAP[progress.selectedRoosterId] || ROOSTER_MAP.pyro;
   const rivalPreview =
     ROOSTER_MAP[playerRooster.id === 'volt' ? 'pyro' : 'volt'] || ROOSTER_MAP.volt;
   const selectedMap = ARENA_MAPS.find((m) => m.id === progress.selectedMapId) || ARENA_MAPS[0];
   const isDesktop = layout === 'desktop';
 
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack,
+    initialFocusSelector: '[data-kb-primary="true"]',
+  });
+
   return (
-    <div className="flex flex-col w-full h-full bg-gradient-to-br from-[#1b140d] via-[#2c1d11] to-[#121c12] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-gradient-to-br from-[#1b140d] via-[#2c1d11] to-[#121c12] text-stone-900 overflow-hidden"
+    >
       {/* Header */}
       <header className="px-4 sm:px-6 pt-safe pb-3 bg-stone-950/85 border-b-2 border-amber-500/40 flex items-center justify-between gap-3 shrink-0">
         <button
@@ -115,8 +128,8 @@ export function ModeSelectScreen({
             </div>
           </section>
 
-          {/* Three Mode Cards */}
-          <div className={`grid gap-4 items-stretch ${isDesktop ? 'grid-cols-3' : 'grid-cols-1'}`}>
+          {/* Two Core Mode Cards */}
+          <div className={`grid gap-4 items-stretch ${isDesktop ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {/* MODE 1: PLAYER VS AI */}
             <section className="rounded-3xl bg-gradient-to-b from-[#FFFBEB] to-[#FDE68A] border-3 border-stone-900 shadow-[0_6px_0_#000] p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3">
@@ -197,6 +210,7 @@ export function ModeSelectScreen({
 
               <button
                 type="button"
+                data-kb-primary="true"
                 onClick={() => {
                   soundEngine.unlock();
                   soundEngine.playClick();
@@ -246,10 +260,10 @@ export function ModeSelectScreen({
                         PLAYER 1 (Trái)
                       </div>
                       <div className="text-xs text-stone-600 mt-0.5">
-                        Di chuyển: <strong>W A S D</strong> · Né: <strong>Space</strong>
+                        Di chuyển: <strong>W A S D</strong> · Đánh thường: <strong>J</strong> · Né: <strong>Space</strong>
                       </div>
                       <div className="text-xs text-stone-600">
-                        6 Kỹ năng: <strong>J · K · L · U · I · O</strong>
+                        4 Kỹ năng: <strong>K · L · U · I</strong> · Tuyệt kỹ: <strong>O</strong>
                       </div>
                     </div>
                     <Shield className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -261,10 +275,10 @@ export function ModeSelectScreen({
                         PLAYER 2 (Phải)
                       </div>
                       <div className="text-xs text-stone-600 mt-0.5">
-                        Di chuyển: <strong>Phím Mũi Tên (↑ ↓ ← →)</strong>
+                        Di chuyển: <strong>↑ ↓ ← →</strong> · Đánh: <strong>Num 1</strong> · Né: <strong>Num 0</strong>
                       </div>
                       <div className="text-xs text-stone-600">
-                        Đánh: <strong>Num 0</strong> · 6 Kỹ năng: <strong>Numpad 1–6</strong> · Né: <strong>RShift / RCtrl</strong>
+                        5 Kỹ năng: <strong>Num 2–5 + Num 6</strong> (hỗ trợ kiểu Laptop)
                       </div>
                     </div>
                     <Swords className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -272,7 +286,7 @@ export function ModeSelectScreen({
                 </div>
 
                 <p className="text-xs text-slate-700 leading-relaxed">
-                  Hai chiến kê hoạt động hoàn toàn độc lập với thanh HP, Năng Lượng và Cooldown riêng biệt. Cả hai có thể tự do chọn bất kỳ trong 6 chiến kê trước trận.
+                  Hai chiến kê hoạt động hoàn toàn độc lập với thanh HP, Năng Lượng, Nộ và Cooldown riêng biệt. Cả hai có thể tự do chọn bất kỳ trong 6 chiến kê trước trận.
                 </p>
               </div>
 
@@ -290,54 +304,44 @@ export function ModeSelectScreen({
                 <Play className="w-5 h-5 fill-current" />
               </button>
             </section>
+          </div>
 
-            {/* MODE 3: ONLINE MULTIPLAYER PVP */}
-            <section className="rounded-3xl bg-gradient-to-b from-[#ECFEFF] to-[#A5F3FC] border-3 border-stone-900 shadow-[0_6px_0_#000] p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-11 h-11 rounded-2xl bg-cyan-600 text-white border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center shrink-0">
-                      <Globe className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h2 className="font-display text-2xl font-extrabold text-stone-900 leading-none">
-                        Đấu Online PvP
-                      </h2>
-                      <p className="text-xs font-semibold text-cyan-900 mt-1">
-                        Multiplayer 1v1 · WebSocket 60Hz
-                      </p>
-                    </div>
-                  </div>
+          {/* MODE 4: TRAINING DOJO */}
+          {onStartTraining && (
+            <section className="rounded-3xl bg-gradient-to-r from-emerald-950/95 via-teal-950/95 to-stone-900 border-3 border-emerald-400/70 shadow-[0_6px_0_#000] p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-white">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-500 text-stone-950 border-2 border-stone-900 shadow-[0_2px_0_#1c1917] flex items-center justify-center shrink-0">
+                  <Target className="w-6 h-6" />
                 </div>
-
-                <div className="rounded-2xl bg-white/90 border-2 border-cyan-300 p-3.5 space-y-2 text-xs text-stone-700">
-                  <div className="font-display text-sm font-extrabold text-cyan-800">
-                    Đấu Thời Gian Thực Qua Mạng
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-display text-xl font-extrabold text-emerald-200 leading-none">
+                      Phòng Tập Luyện (Training Mode)
+                    </h2>
+                    <span className="text-[11px] font-extrabold text-amber-300">
+                      9.999 Vàng · Đo DPS · Hitbox
+                    </span>
                   </div>
-                  <p>
-                    Ghép trận nhanh hoặc tạo phòng bằng mã 6 ký tự để thách đấu trực tiếp người chơi khác trên PC & Mobile.
+                  <p className="text-xs text-stone-300 mt-1">
+                    Thử combo 4 đòn, né hoàn hảo, tuyệt kỹ 100 Nộ, đổi hành vi bia tập (Đứng yên / Di chuyển / AI) và bật hitbox. Không ảnh hưởng chỉ số sự nghiệp.
                   </p>
-                  <div className="text-[11px] font-bold text-emerald-700">
-                    • Chỉ số cân bằng · Shop & Boss đồng bộ trực tiếp trên server
-                  </div>
                 </div>
               </div>
-
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
                   soundEngine.playClick();
-                  onGoToOnlineLobby?.();
+                  onStartTraining();
                 }}
-                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-b from-cyan-500 to-teal-600 hover:from-cyan-400 hover:to-teal-500 text-white font-display text-lg font-extrabold border-2 border-stone-900 shadow-[0_4px_0_#1c1917] flex items-center justify-center gap-2 whitespace-nowrap active:translate-y-0.5 cursor-pointer"
+                className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-b from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-stone-950 font-display text-base font-extrabold border-2 border-stone-900 shadow-[0_3px_0_#1c1917] flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active:translate-y-0.5 cursor-pointer"
               >
-                <Globe className="w-5 h-5" />
-                <span>Vào Sảnh Online</span>
-                <Play className="w-5 h-5 fill-current" />
+                <Target className="w-4.5 h-4.5" />
+                <span>Vào Phòng Tập</span>
+                <Play className="w-4 h-4 fill-current" />
               </button>
             </section>
-          </div>
+          )}
         </div>
       </main>
     </div>

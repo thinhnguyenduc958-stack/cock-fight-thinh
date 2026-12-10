@@ -11,6 +11,7 @@ import {
   ShadowClone,
   TelegraphEffect,
 } from '../types/game';
+import {getHeroCombatProfile} from '../data/roosters';
 import {getRoosterWithSkin} from '../data/skins';
 import {
   ARENA_CENTER_X,
@@ -784,11 +785,11 @@ export function drawTopDownRooster(
     ctx.translate(-5, 0);
   }
 
-  // Squash & stretch by combat state
-  const sx = isChargingFire
-    ? 0.82
+  // Squash & stretch by combat state (clamped cleanly to 0.78..1.24x to prevent clipping)
+  const rawSx = isChargingFire
+    ? 0.84
     : isFireDashing || isDodge
-      ? 1.26
+      ? 1.24
       : isKnockback
         ? 0.86
         : isDefeat || isKnockdown
@@ -796,8 +797,8 @@ export function drawTopDownRooster(
           : isAttackStep4
             ? 1.18
             : 1 + squashFactor * 0.16 + idleBreath;
-  const sy = isChargingFire
-    ? 1.18
+  const rawSy = isChargingFire
+    ? 1.16
     : isFireDashing || isDodge
       ? 0.78
       : isKnockback
@@ -807,6 +808,8 @@ export function drawTopDownRooster(
           : isAttackStep4
             ? 0.86
             : 1 - squashFactor * 0.14 - idleBreath * 0.7;
+  const sx = Math.max(0.78, Math.min(1.24, rawSx));
+  const sy = Math.max(0.78, Math.min(1.24, rawSy));
   ctx.scale(sx, sy);
 
   // Fire/Dash hot aura
@@ -1481,6 +1484,18 @@ function drawFighterUnderlayAuras(
 ): void {
   const t = world.elapsedTime;
 
+  if (f.hp > 0 && f.hp / Math.max(1, f.maxHp) <= 0.25) {
+    const pulseAlpha = world.reducedMotion ? 0.55 : 0.38 + Math.abs(Math.sin(t * 7)) * 0.48;
+    const pulseRadius = f.radius + 11 + (world.reducedMotion ? 0 : Math.sin(t * 7) * 2.5);
+    ctx.save();
+    ctx.strokeStyle = `rgba(244, 63, 94, ${pulseAlpha.toFixed(2)})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(fx, fy, pulseRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (f.comboCount >= 3) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -2129,7 +2144,7 @@ export function renderArenaWorld(
       radius: f.radius,
       walkCycle: f.walkCycle,
       isAttacking: f.attackActive > 0 || f.skillAnimTimer > 0,
-      isHitFlash: f.hitFlashTimer > 0,
+      isHitFlash: f.hitFlashTimer > 0 && world.hitFlashIntensity > 0.05 && !world.reducedMotion,
       hitFlashColor: f.hitFlashColor,
       isShielded: f.shieldTimer > 0,
       shieldRatio: f.shieldMaxTimer > 0 ? f.shieldTimer / f.shieldMaxTimer : 1,
@@ -2137,7 +2152,10 @@ export function renderArenaWorld(
       shieldHitAngle: f.shieldHitAngle,
       isStealth: f.stealthTimer > 0,
       isPlayer: f.id === 'player',
-      squashFactor: f.squashTimer > 0 ? Math.sin((f.squashTimer / 0.18) * Math.PI) : 0,
+      squashFactor:
+        !world.reducedMotion && f.squashTimer > 0
+          ? Math.sin((f.squashTimer / 0.12) * Math.PI)
+          : 0,
       isChargingFire: f.castLockTimer > 0,
       isFireDashing: f.dashTimer > 0 && f.dashLeaveFlameTrail,
       isWindSpinning: f.windSpinTimer > 0,
@@ -2168,7 +2186,18 @@ export function renderArenaWorld(
 
     // Overhead fighter tag with Level badge
     const isP1 = f.id === 'player';
-    const baseTag = world.mode === 'LOCAL_2P' ? (isP1 ? 'P1' : 'P2') : isP1 ? 'BẠN' : 'AI';
+    const baseTag =
+      world.mode === 'LOCAL_2P'
+        ? isP1
+          ? 'P1'
+          : 'P2'
+        : world.mode === 'TRAINING'
+          ? isP1
+            ? 'BẠN'
+            : 'BIA TẬP'
+          : isP1
+            ? 'BẠN'
+            : 'AI';
     const tagText = `${baseTag} · Lv.${f.matchLevel}`;
     ctx.save();
     ctx.translate(fx, fy - f.knockupZ - f.radius - (f.stunTimer > 0 ? 32 : 20));
@@ -2311,6 +2340,61 @@ export function renderArenaWorld(
     ctx.strokeText(ft.text, 0, 0);
     ctx.fillStyle = ft.color;
     ctx.fillText(ft.text, 0, 0);
+    ctx.restore();
+  }
+
+  if (world.showHitboxes) {
+    ctx.save();
+    for (const item of [pInterp, eInterp]) {
+      const f = item.fighter;
+      const isP1 = f.id === 'player';
+      ctx.strokeStyle = isP1 ? '#22C55E' : '#F43F5E';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, f.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (f.attackWindup > 0 || f.attackActive > 0) {
+        const profile = getHeroCombatProfile(f.rooster.id);
+        const isFinisher = (f.normalAttackStep + 3) % 4 === 3;
+        const reach = profile.attackReach + (isFinisher ? 16 : 0);
+        const span = isFinisher ? 1.5 : 1.32;
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(item.x, item.y);
+        ctx.arc(item.x, item.y, reach, item.angle - span, item.angle + span);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    for (const pr of world.projectiles) {
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (const hz of world.hazardZones) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (world.boss.active) {
+      ctx.strokeStyle = '#FB923C';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(world.boss.x, world.boss.y, world.boss.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

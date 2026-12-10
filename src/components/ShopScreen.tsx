@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {ArrowLeft, ArrowUpCircle, Check, Coins, Lock, Palette, Sparkles} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../data/progression';
 import {ROOSTERS} from '../data/roosters';
 import {getRoosterSkins} from '../data/skins';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {PlayerProgress, RoosterId, StatKey} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 
@@ -39,8 +40,15 @@ export function ShopScreen({
   onOpenSkillUpgrade,
   onBack,
 }: ShopScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<'upgrades' | 'roosters' | 'skins'>('upgrades');
   const [upgradeTargetId, setUpgradeTargetId] = useState<RoosterId>(progress.selectedRoosterId);
+
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack,
+  });
 
   const targetRooster = ROOSTERS.find((r) => r.id === upgradeTargetId) || ROOSTERS[0];
   const targetUpgrades = progress.upgrades[targetRooster.id];
@@ -55,7 +63,10 @@ export function ShopScreen({
   const skinCatalog = getRoosterSkins(targetRooster.id);
 
   return (
-    <div className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-[#FEF3C7] text-stone-900 overflow-hidden"
+    >
       <header className="px-4 pt-safe pb-3 bg-[#FDE68A] border-b-2 border-stone-900 flex items-center justify-between gap-3">
         <button
           type="button"
@@ -346,7 +357,7 @@ export function ShopScreen({
             <div className="rounded-2xl bg-amber-100/80 border border-amber-300 p-2.5 text-xs font-semibold text-amber-950 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Trang phục thay đổi ngoại hình chiến kê trong trận đấu Offline lẫn Online PvP (không ảnh hưởng chỉ số cân bằng).
+                Trang phục thay đổi ngoại hình chiến kê trong mọi trận đấu Đấu Với Máy, 2 Người và Phòng Tập (không ảnh hưởng chỉ số cân bằng).
               </span>
             </div>
 

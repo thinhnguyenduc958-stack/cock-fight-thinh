@@ -1,9 +1,10 @@
-import {useEffect} from 'react';
-import {ArrowLeft, Check, MapPin, Play, Swords} from 'lucide-react';
+import {useRef} from 'react';
+import {ArrowLeft, Check, Keyboard, MapPin, Play, Swords} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
 import {ARENA_MAPS, ROOSTER_MAP, ROOSTERS} from '../data/roosters';
 import {getRoosterSkills} from '../game/skills/registry';
-import {isTextInputFocused, ResolvedLayout} from '../hooks/useDeviceLayout';
+import {ResolvedLayout} from '../hooks/useDeviceLayout';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {ArenaMapId, RoosterId} from '../types/game';
 import {RoosterPreview} from './RoosterPreview';
 import {CharacterSkillIcon} from './SkillIcon';
@@ -14,6 +15,8 @@ interface Local2PSetupScreenProps {
   p1RoosterId: RoosterId;
   p2RoosterId: RoosterId;
   selectedMapId: ArenaMapId;
+  p2KeyScheme: 'numpad' | 'compact';
+  onChangeP2KeyScheme: (scheme: 'numpad' | 'compact') => void;
   onSelectP1Rooster: (id: RoosterId) => void;
   onSelectP2Rooster: (id: RoosterId) => void;
   onSelectMap: (mapId: ArenaMapId) => void;
@@ -21,40 +24,37 @@ interface Local2PSetupScreenProps {
   onBack: () => void;
 }
 
-const P2_SKILL_KEYS = ['Num1', 'Num2', 'Num3', 'Num4', 'Num5', 'Num6'];
+const P2_SKILL_KEYS_BY_SCHEME: Record<'numpad' | 'compact', string[]> = {
+  numpad: ['Num2', 'Num3', 'Num4', 'Num5', 'Num6'],
+  compact: [',', '.', '/', ';', "'"],
+};
 
 export function Local2PSetupScreen({
   layout,
   p1RoosterId,
   p2RoosterId,
   selectedMapId,
+  p2KeyScheme,
+  onChangeP2KeyScheme,
   onSelectP1Rooster,
   onSelectP2Rooster,
   onSelectMap,
   onStartMatch,
   onBack,
 }: Local2PSetupScreenProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const p1Rooster = ROOSTER_MAP[p1RoosterId] || ROOSTERS[0];
   const p2Rooster = ROOSTER_MAP[p2RoosterId] || ROOSTERS[1];
   const selectedMap = ARENA_MAPS.find((m) => m.id === selectedMapId) || ARENA_MAPS[0];
   const isDesktop = layout === 'desktop';
+  const p2SkillKeys = P2_SKILL_KEYS_BY_SCHEME[p2KeyScheme];
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isTextInputFocused(e.target)) return;
-      if (e.code === 'Escape') {
-        e.preventDefault();
-        onBack();
-      } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        e.preventDefault();
-        soundEngine.unlock();
-        soundEngine.playClick();
-        onStartMatch();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onBack, onStartMatch]);
+  useKeyboardNavigation({
+    containerRef,
+    active: true,
+    onBack,
+    initialFocusSelector: '[data-kb-primary="true"]',
+  });
 
   const renderPlayerColumn = (
     playerIndex: 1 | 2,
@@ -85,8 +85,10 @@ export function Local2PSetupScreen({
             </div>
             <div className="text-[11px] font-bold text-stone-600 mt-0.5">
               {isP1
-                ? 'WASD di chuyển · Chuột Trái đánh · J K L U I O kỹ năng · Space né'
-                : '↑ ↓ ← → di chuyển · Num 0 đánh · Numpad 1–6 kỹ năng · RShift né'}
+                ? 'WASD di chuyển · J đánh thường · K L U I kỹ năng · O tuyệt kỹ · Space né'
+                : p2KeyScheme === 'compact'
+                  ? "↑↓←→ di chuyển · M đánh · , . / ; ' kỹ năng · RShift né"
+                  : '↑↓←→ di chuyển · Num1 đánh · Num2–6 kỹ năng · Num0 né'}
             </div>
           </div>
           <span
@@ -124,10 +126,10 @@ export function Local2PSetupScreen({
           </div>
         </div>
 
-        {/* 6 Signature Skills */}
+        {/* 5 Signature Skills */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-extrabold text-stone-700">
-            Bộ 6 Kỹ Năng Riêng ({isP1 ? 'J K L U I O' : 'Numpad 1 – 6'})
+            Đánh ({isP1 ? 'J' : p2KeyScheme === 'compact' ? 'M' : 'Num1'}) + 5 Kỹ Năng ({isP1 ? 'K L U I O' : p2KeyScheme === 'compact' ? ", . / ; '" : 'Num 2–6'})
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             {skills.map((sk, idx) => (
@@ -143,7 +145,7 @@ export function Local2PSetupScreen({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-extrabold text-stone-900 truncate">
-                    {isP1 ? sk.key : P2_SKILL_KEYS[idx]} · {sk.name}
+                    {isP1 ? sk.key : p2SkillKeys[idx]} · {sk.name}
                   </div>
                   <div className="text-[10px] text-stone-600 truncate tabular-nums">
                     {sk.energyCost === 0 ? '+NL' : `${sk.energyCost} NL`} · {sk.cooldown}s
@@ -201,7 +203,10 @@ export function Local2PSetupScreen({
   };
 
   return (
-    <div className="flex flex-col w-full h-full bg-gradient-to-br from-[#1b140d] via-[#2c1d11] to-[#121c12] text-stone-900 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="flex flex-col w-full h-full bg-gradient-to-br from-[#1b140d] via-[#2c1d11] to-[#121c12] text-stone-900 overflow-hidden"
+    >
       {/* Header */}
       <header className="px-4 sm:px-6 pt-safe pb-3 bg-stone-950/85 border-b-2 border-amber-500/40 flex items-center justify-between gap-3 shrink-0">
         <button
@@ -242,9 +247,46 @@ export function Local2PSetupScreen({
       {/* Main Scroll Area */}
       <main className="flex-1 menu-scroll p-4 sm:p-5">
         <div className="max-w-6xl mx-auto space-y-4">
-          {/* Map Selector */}
-          <section className="rounded-2xl bg-stone-950/70 border-2 border-stone-800 p-3">
-            <div className="flex items-center justify-between text-xs font-extrabold text-amber-200 mb-2">
+          {/* P2 Key Scheme + Map Selector */}
+          <section className="rounded-2xl bg-stone-950/70 border-2 border-stone-800 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-800">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-300">
+                <Keyboard className="w-4 h-4" />
+                <span>Kiểu Phím Player 2:</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onChangeP2KeyScheme('numpad');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                    p2KeyScheme === 'numpad'
+                      ? 'bg-sky-500 text-slate-950 border-sky-300'
+                      : 'bg-stone-900 text-stone-300 border-stone-700 hover:bg-stone-800'
+                  }`}
+                >
+                  Numpad (Num1–6 · Num0)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onChangeP2KeyScheme('compact');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                    p2KeyScheme === 'compact'
+                      ? 'bg-sky-500 text-slate-950 border-sky-300'
+                      : 'bg-stone-900 text-stone-300 border-stone-700 hover:bg-stone-800'
+                  }`}
+                >
+                  Laptop Gọn (M · , . / ; &apos; · RShift)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs font-extrabold text-amber-200">
               <span className="flex items-center gap-1.5">
                 <MapPin className="w-4 h-4 text-amber-400" />
                 <span>Đấu Trường: {selectedMap.name}</span>
@@ -298,6 +340,7 @@ export function Local2PSetupScreen({
           </div>
           <button
             type="button"
+            data-kb-primary="true"
             onClick={() => {
               soundEngine.unlock();
               soundEngine.playClick();

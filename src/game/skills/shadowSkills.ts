@@ -7,33 +7,14 @@ import {
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const SHADOW_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'SHADOW_J_ANH_TRAO',
-      roosterId: 'shadow',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Ảnh Trảo',
-      shortDesc: 'Đột kích hắc ảnh chí mạng & +14 nội năng',
-      description: 'Lao vung trảo hắc ảnh sắc lẹm (chắc chắn chí mạng khi tàng hình) và hồi +14 nội năng.',
-      archetype: 'melee',
-      iconId: 'claw_shadow',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 2.9,
-      telegraphDuration: 0.06,
-      damageMultiplier: 1.35,
-      accentColor: '#A855F7',
-      secondaryColor: '#EC4899',
-    },
-    {
       id: 'SHADOW_K_HAC_CAU',
       roosterId: 'shadow',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Hắc Cầu',
       shortDesc: 'Cầu bóng tối làm chậm',
@@ -50,7 +31,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
     {
       id: 'SHADOW_L_ANH_BO',
       roosterId: 'shadow',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Ảnh Bộ',
       shortDesc: 'Tàng hình lướt ra sau lưng địch',
@@ -68,7 +49,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
     {
       id: 'SHADOW_U_HAC_LAO',
       roosterId: 'shadow',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Hắc Lao',
       shortDesc: 'Phóng lao bóng tối xuyên phá',
@@ -86,31 +67,31 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
     {
       id: 'SHADOW_I_PHAN_THAN',
       roosterId: 'shadow',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Phân Thân',
       shortDesc: 'Triệu hồi phân thân cùng chiến đấu',
       description: 'Tạo một Ảnh Phân Thân thực sự truy đuổi và tung trảo bóng tối tấn công đối thủ trong 4.6 giây.',
       archetype: 'summon',
       iconId: 'shadow_clone',
-      energyCost: 40,
-      cooldown: 10.0,
+      energyCost: 38,
+      cooldown: 9.6,
       telegraphDuration: 0.14,
-      damageMultiplier: 0.54,
+      damageMultiplier: 0.58,
       accentColor: '#C084FC',
       secondaryColor: '#4C1D95',
     },
     {
       id: 'SHADOW_O_DIET_THE',
       roosterId: 'shadow',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Diệt Thế',
-      shortDesc: 'Tuyệt kỹ hắc nguyệt bùng nổ',
-      description: 'Mở vòng nhật thực hút nặng vào tâm rồi kích nổ vụ sụp đổ hư không gây sát thương cực lớn.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: hắc nguyệt bùng nổ',
+      description: 'Yêu cầu 100 Nộ. Mở vòng nhật thực hút nặng vào tâm rồi kích nổ vụ sụp đổ hư không gây sát thương cực lớn.',
       archetype: 'ultimate',
       iconId: 'eclipse',
-      energyCost: 58,
+      energyCost: 0,
       cooldown: 14.0,
       telegraphDuration: 0.44,
       damageMultiplier: 2.95,
@@ -129,20 +110,6 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Ảnh Trảo (Skill 1 shadow ambush strike)
-        triggerSkill1LungeStrike(ctx, {
-          reach: 114,
-          lungeImpulse: 235,
-          knockback: 225,
-          slashColor: '#A855F7',
-          coreColor: '#FBCFE8',
-          particleKind: 'shard',
-          sfx: 'attack_shadow',
-          forceCrit: actor.stealthTimer > 0,
-        });
-        break;
-      }
-      case 1: {
         // K: Hắc Cầu (dark void orb)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.1;
@@ -171,7 +138,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('shadow_orb');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Ảnh Bộ (stealth shadow step behind/flanking enemy)
         const startX = actor.x;
         const startY = actor.y;
@@ -203,7 +170,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('shadow_step');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Hắc Lao (telegraphed line -> shadow spear pierce)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.2;
@@ -232,7 +199,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_shadow');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Phân Thân (summons active fighting Shadow Clone!)
         actor.castLockTimer = 0.14;
         const sideAngle = aimAngle + (Math.random() < 0.5 ? 0.9 : -0.9);
@@ -259,7 +226,7 @@ export const SHADOW_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('shadow_clone');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Diệt Thế (Eclipse Cataclysm ultimate)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.26;

@@ -8,33 +8,14 @@ import {
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const VOLT_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'VOLT_J_DIEN_TRAO',
-      roosterId: 'volt',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Điện Trảo',
-      shortDesc: 'Xung kích sét chớp nhoáng & làm chậm',
-      description: 'Lao chớp vung trảo cao áp gây sát thương, làm chậm nhẹ 0.4s và hồi +14 nội năng.',
-      archetype: 'melee',
-      iconId: 'claw_volt',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 2.8,
-      telegraphDuration: 0.06,
-      damageMultiplier: 1.32,
-      accentColor: '#38BDF8',
-      secondaryColor: '#FDE047',
-    },
-    {
       id: 'VOLT_K_LOI_CAU',
       roosterId: 'volt',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Lôi Cầu',
       shortDesc: 'Cầu sét bám nhẹ + gây tê nhẹ',
@@ -52,7 +33,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
     {
       id: 'VOLT_L_TOC_BIEN',
       roosterId: 'volt',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Tốc Biến',
       shortDesc: 'Dịch chuyển chớp nhoáng gây nổ điện',
@@ -70,7 +51,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
     {
       id: 'VOLT_U_THIEN_LOI',
       roosterId: 'volt',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Thiên Lôi',
       shortDesc: 'Triệu hồi cột sét giáng từ trời',
@@ -88,7 +69,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
     {
       id: 'VOLT_I_LOI_VUC',
       roosterId: 'volt',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Lôi Vực',
       shortDesc: 'Từ trường sét giật liên tục',
@@ -106,14 +87,14 @@ export const VOLT_SKILLS: CharacterSkillModule = {
     {
       id: 'VOLT_O_LOI_THAN',
       roosterId: 'volt',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Lôi Thần',
-      shortDesc: 'Tuyệt kỹ bão sét khóa mục tiêu',
-      description: 'Triệu hồi Lôi Thần giáng liên hoàn 3 tia sét hủy diệt kèm vụ nổ từ trường cực đại.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: bão sét khóa mục tiêu',
+      description: 'Yêu cầu 100 Nộ. Triệu hồi Lôi Thần giáng liên hoàn 3 tia sét hủy diệt kèm vụ nổ từ trường cực đại.',
       archetype: 'ultimate',
       iconId: 'thunder_god',
-      energyCost: 58,
+      energyCost: 0,
       cooldown: 14.0,
       telegraphDuration: 0.4,
       damageMultiplier: 2.85,
@@ -132,20 +113,6 @@ export const VOLT_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Điện Trảo (Skill 1 blitz claw)
-        triggerSkill1LungeStrike(ctx, {
-          reach: 112,
-          lungeImpulse: 240,
-          knockback: 210,
-          slashColor: '#38BDF8',
-          coreColor: '#FFFFFF',
-          particleKind: 'spark',
-          sfx: 'attack_volt',
-          slowDuration: 0.45,
-        });
-        break;
-      }
-      case 1: {
         // K: Lôi Cầu (homing lightning orb)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.1;
@@ -174,7 +141,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('volt_orb');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Tốc Biến (blink + departure/arrival shock burst)
         const startX = actor.x;
         const startY = actor.y;
@@ -208,7 +175,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('volt_blink');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Thiên Lôi (targeted sky lightning pillar)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.14;
@@ -238,7 +205,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_volt');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Lôi Vực (static electric field zone)
         actor.castLockTimer = 0.15;
         const fx = (actor.x + target.x) * 0.5;
@@ -270,7 +237,7 @@ export const VOLT_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('volt_field');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Lôi Thần (multi-strike storm ultimate)
         actor.angle = aimAngle;
         actor.castLockTimer = 0.28;

@@ -27,60 +27,55 @@ export class AIController {
     const defs = getRoosterSkills(ai.rooster.id);
 
     if (diffId === 'EASY') {
-      if (dist <= 110 && canActivateSkill(ai, 0) && Math.random() < 0.45) {
+      if (dist <= 104 && canActivateSkill(ai, 0) && Math.random() < 0.35) {
         return 0;
       }
-      if (canActivateSkill(ai, 1) && dist >= 100 && dist <= 310 && Math.random() < 0.28) {
-        return 1;
+      if (canActivateSkill(ai, 0) && dist >= 100 && dist <= 310 && Math.random() < 0.28) {
+        return 0;
       }
-      if (canActivateSkill(ai, 2) && dist >= 110 && dist <= 240 && Math.random() < 0.22) {
-        return 2;
+      if (canActivateSkill(ai, 1) && dist >= 110 && dist <= 240 && Math.random() < 0.22) {
+        return 1;
       }
       return null;
     }
 
-    // Defensive / sustain U (slot 3)
-    if (canActivateSkill(ai, 3)) {
-      const uDef = defs[3];
+    // Defensive / sustain U (slot 2)
+    if (canActivateSkill(ai, 2)) {
+      const uDef = defs[2];
       if (uDef.archetype === 'heal' && aiHpRatio < (diffId === 'HARD' ? 0.62 : 0.48)) {
-        return 3;
+        return 2;
       }
       if (
         uDef.archetype === 'shield' &&
         (isThreatenedClose || (dist < 155 && ai.shieldTimer <= 0 && diffId === 'HARD'))
       ) {
-        return 3;
+        return 2;
       }
       if (uDef.archetype !== 'heal' && uDef.archetype !== 'shield' && dist <= 250) {
-        return 3;
+        return 2;
       }
     }
 
-    // Ultimate (slot 5 / O)
-    if (canActivateSkill(ai, 5) && dist <= 220) {
+    // Ultimate (slot 4 / O)
+    if (canActivateSkill(ai, 4) && dist <= 220) {
       const chance = diffId === 'HARD' ? 0.85 : 0.55;
-      if (Math.random() < chance) return 5;
-    }
-
-    // Zone / Cone / Clone (slot 4 / I)
-    if (canActivateSkill(ai, 4) && dist <= 210) {
-      const chance = diffId === 'HARD' ? 0.78 : 0.52;
       if (Math.random() < chance) return 4;
     }
 
-    // Dash / Blink gap-closer (slot 2 / L)
-    if (canActivateSkill(ai, 2) && dist >= 95 && dist <= 265) {
+    // Zone / Cone / Clone (slot 3 / I)
+    if (canActivateSkill(ai, 3) && dist <= 210) {
+      const chance = diffId === 'HARD' ? 0.78 : 0.52;
+      if (Math.random() < chance) return 3;
+    }
+
+    // Dash / Blink gap-closer (slot 1 / L)
+    if (canActivateSkill(ai, 1) && dist >= 95 && dist <= 265) {
       const chance = diffId === 'HARD' ? 0.75 : 0.55;
-      if (Math.random() < chance) return 2;
+      if (Math.random() < chance) return 1;
     }
 
-    // Mid/Long projectile poke (slot 1 / K)
-    if (canActivateSkill(ai, 1) && dist >= 98 && dist <= 340) {
-      return 1;
-    }
-
-    // Signature Skill 1 lunge (slot 0 / J)
-    if (canActivateSkill(ai, 0) && dist <= 116) {
+    // Mid/Long projectile / signature poke (slot 0 / K)
+    if (canActivateSkill(ai, 0) && dist >= 88 && dist <= 340) {
       return 0;
     }
 
@@ -89,12 +84,12 @@ export class AIController {
 
   private planHardCombo(ai: Fighter, dist: number): void {
     if (ai.aiComboQueue.length > 0) return;
-    if (dist <= 112 && canActivateSkill(ai, 0) && canActivateSkill(ai, 1)) {
-      ai.aiComboQueue.push(0, 1); // J -> K
-    } else if (dist >= 105 && dist <= 230 && canActivateSkill(ai, 2) && canActivateSkill(ai, 4)) {
-      ai.aiComboQueue.push(2, 4); // L gap-close -> I zone/cone
-    } else if (dist <= 160 && canActivateSkill(ai, 4) && canActivateSkill(ai, 5)) {
-      ai.aiComboQueue.push(4, 5); // I -> O ultimate finisher
+    if (dist <= 135 && canActivateSkill(ai, 0) && canActivateSkill(ai, 1)) {
+      ai.aiComboQueue.push(0, 1); // K -> L
+    } else if (dist >= 105 && dist <= 230 && canActivateSkill(ai, 1) && canActivateSkill(ai, 3)) {
+      ai.aiComboQueue.push(1, 3); // L gap-close -> I zone/cone
+    } else if (dist <= 165 && canActivateSkill(ai, 3) && canActivateSkill(ai, 4)) {
+      ai.aiComboQueue.push(3, 4); // I -> O ultimate finisher
     }
   }
 
@@ -104,6 +99,7 @@ export class AIController {
     out.attackQueued = false;
     out.normalAttackHeld = false;
     out.dodgeQueued = false;
+    out.dodgeHeld = false;
     out.skillSlotsQueued.length = 0;
 
     const ai = world.enemy;
@@ -164,8 +160,8 @@ export class AIController {
         out.dodgeQueued = true;
 
         if (this.difficulty === 'HARD' && Math.random() < diff.comboChance) {
-          if (canActivateSkill(ai, 2)) ai.aiComboQueue.push(2);
-          else if (canActivateSkill(ai, 1)) ai.aiComboQueue.push(1);
+          if (canActivateSkill(ai, 1)) ai.aiComboQueue.push(1);
+          else if (canActivateSkill(ai, 0)) ai.aiComboQueue.push(0);
         }
         ai.aiDecisionTimer = diff.decisionIntervalMin;
         return;
@@ -216,6 +212,7 @@ export class AIController {
           out.moveY = bdy / blen;
           if (bDist <= 98) {
             out.normalAttackHeld = true;
+            out.attackQueued = true;
             if (bossLow && canActivateSkill(ai, 0)) {
               out.skillSlotsQueued.push(0);
             }

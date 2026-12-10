@@ -1,5 +1,5 @@
 import {soundEngine} from '../audio/soundEngine';
-import {AIDifficulty, Fighter} from '../types/game';
+import {AIDifficulty, Fighter, RoosterId} from '../types/game';
 import {recalculateFighterStats} from './equipmentSystem';
 import {spawnFloatingText, spawnParticles, spawnShockwave} from './vfxEngine';
 import {ArenaWorld} from './worldTypes';
@@ -103,6 +103,7 @@ export function awardMatchExp(
     if (fighter.id === 'player' || world.mode === 'LOCAL_2P') {
       soundEngine.playPurchase();
     }
+    applyAutoSkillUpgrades(world, fighter);
   } else if (showText && expAmount >= 12) {
     spawnFloatingText(
       world,
@@ -117,6 +118,15 @@ export function awardMatchExp(
   return levelsGained;
 }
 
+const HERO_SKILL_UPGRADE_ORDER: Record<RoosterId, number[]> = {
+  pyro: [0, 1, 3, 2],
+  volt: [0, 3, 1, 2],
+  iron: [2, 3, 1, 0],
+  gale: [0, 1, 3, 2],
+  shadow: [1, 2, 3, 0],
+  solar: [2, 3, 1, 0],
+};
+
 export function canUpgradeSkillSlot(
   fighter: Pick<Fighter, 'matchLevel' | 'skillPoints' | 'skills'>,
   slotIndex: number
@@ -125,8 +135,8 @@ export function canUpgradeSkillSlot(
   const slot = fighter.skills[slotIndex];
   if (!slot) return false;
   if (slot.level >= MAX_INGAME_SKILL_RANK) return false;
-  // Ultimate (slot 5 / O) unlocks stronger cap progressively: Lv 1 can upgrade up to rank 2, Lv 4 -> rank 3, Lv 8 -> rank 4, Lv 11 -> rank 5
-  if (slotIndex === 5) {
+  // Ultimate (slot 4 / O) unlocks stronger cap progressively: Lv 1-3 -> cap 2, Lv 4 -> 3, Lv 8 -> 4, Lv 11 -> 5
+  if (slotIndex === 4) {
     const maxAllowedUlt =
       fighter.matchLevel >= 11 ? 5 : fighter.matchLevel >= 8 ? 4 : fighter.matchLevel >= 4 ? 3 : 2;
     if (slot.level >= maxAllowedUlt) return false;
@@ -159,7 +169,7 @@ export function upgradeInMatchSkillSlot(
     world,
     fighter.x,
     fighter.y - 26,
-    `${slot.key}: ${slot.name} Cấp ${slot.level}!`,
+    `TỰ NÂNG [${slot.key}] ${slot.name} CẤP ${slot.level}!`,
     slot.accentColor,
     1.02
   );
@@ -170,24 +180,41 @@ export function upgradeInMatchSkillSlot(
 }
 
 /**
+ * Automatically upgrades the highest-priority eligible skill slot whenever skillPoints > 0.
+ * Prioritizes Ultimate (slot 4 / O) when its level gate allows, then balances slots 0..3 by hero role.
+ */
+export function applyAutoSkillUpgrades(world: ArenaWorld, fighter: Fighter): number[] {
+  const upgradedSlots: number[] = [];
+  const roleOrder = HERO_SKILL_UPGRADE_ORDER[fighter.rooster.id] || [0, 1, 2, 3];
+
+  while (fighter.skillPoints > 0) {
+    let chosenSlot: number | null = null;
+    if (canUpgradeSkillSlot(fighter, 4)) {
+      chosenSlot = 4;
+    } else {
+      let lowestLv = Infinity;
+      for (let i = 0; i < roleOrder.length; i++) {
+        const idx = roleOrder[i];
+        if (!canUpgradeSkillSlot(fighter, idx)) continue;
+        const lv = fighter.skills[idx]?.level ?? MAX_INGAME_SKILL_RANK;
+        if (lv < lowestLv) {
+          lowestLv = lv;
+          chosenSlot = idx;
+        }
+      }
+    }
+    if (chosenSlot === null) break;
+    if (!upgradeInMatchSkillSlot(world, fighter, chosenSlot)) break;
+    upgradedSlots.push(chosenSlot);
+  }
+
+  return upgradedSlots;
+}
+
+/**
  * AI automatically invests its earned skill points on level-up.
  */
-export function stepAiSkillUpgrades(world: ArenaWorld, difficulty: AIDifficulty): void {
-  const ai = world.enemy;
-  if (ai.skillPoints <= 0) return;
-
-  // Priority order varies slightly by AI difficulty & role
-  const priorityOrder =
-    difficulty === 'HARD'
-      ? [5, 4, 2, 1, 3, 0] // Ultimate -> Signature -> Dash -> Poke -> Utility -> Skill 1
-      : difficulty === 'NORMAL'
-        ? [5, 1, 2, 4, 3, 0]
-        : [0, 1, 2, 3, 4, 5];
-
-  for (const idx of priorityOrder) {
-    if (canUpgradeSkillSlot(ai, idx)) {
-      upgradeInMatchSkillSlot(world, ai, idx);
-      return;
-    }
-  }
+export function stepAiSkillUpgrades(world: ArenaWorld, _difficulty: AIDifficulty): void {
+  if (world.enemy.skillPoints <= 0) return;
+  applyAutoSkillUpgrades(world, world.enemy);
 }

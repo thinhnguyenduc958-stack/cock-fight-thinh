@@ -18,6 +18,7 @@ export interface VfxWorld {
   trails: TrailNode[];
   trailPool: TrailNode[];
   floatingTexts: FloatingText[];
+  floatingTextPool?: FloatingText[];
   slashes: SlashEffect[];
   shockwaves: ShockwaveEffect[];
   shockwavePool: ShockwaveEffect[];
@@ -30,6 +31,9 @@ export interface VfxWorld {
   adaptiveScale: number;
   reduceShake: boolean;
   reduceFlash: boolean;
+  screenShakeEnabled?: boolean;
+  reducedMotion?: boolean;
+  hitFlashIntensity?: number;
 }
 
 const MAX_PARTICLES: Record<GraphicsQuality, number> = {
@@ -335,33 +339,56 @@ export function spawnFloatingText(
   scale = 1,
   opts?: {isCombo?: boolean; strokeColor?: string; life?: number}
 ): void {
-  if (world.floatingTexts.length > 24) {
-    world.floatingTexts.shift();
+  const pool = world.floatingTextPool;
+  let ft: FloatingText | undefined;
+  if (world.floatingTexts.length >= 24) {
+    ft = world.floatingTexts.shift();
+  } else if (pool && pool.length > 0) {
+    ft = pool.pop();
   }
-  const life = opts?.life ?? (opts?.isCombo ? 0.92 : 0.78);
-  world.floatingTexts.push({
-    x: x + (Math.random() - 0.5) * 18,
-    y: y - 24,
-    vy: opts?.isCombo ? -66 : -58,
-    text,
-    color,
-    strokeColor: opts?.strokeColor ?? '#1E293B',
-    scale,
-    life,
-    maxLife: life,
-    isCombo: opts?.isCombo,
-  });
+  const life = opts?.life ?? (opts?.isCombo ? 0.78 : 0.56);
+  const nextX = x + (Math.random() - 0.5) * 18;
+  const nextY = y - 24;
+  const nextVy = opts?.isCombo ? -68 : -64;
+  const strokeColor = opts?.strokeColor ?? '#1E293B';
+  if (ft) {
+    ft.x = nextX;
+    ft.y = nextY;
+    ft.vy = nextVy;
+    ft.text = text;
+    ft.color = color;
+    ft.strokeColor = strokeColor;
+    ft.scale = scale;
+    ft.life = life;
+    ft.maxLife = life;
+    ft.isCombo = opts?.isCombo;
+    world.floatingTexts.push(ft);
+  } else {
+    world.floatingTexts.push({
+      x: nextX,
+      y: nextY,
+      vy: nextVy,
+      text,
+      color,
+      strokeColor,
+      scale,
+      life,
+      maxLife: life,
+      isCombo: opts?.isCombo,
+    });
+  }
 }
 
 export function triggerShake(world: VfxWorld, intensity: number, duration: number): void {
-  if (world.quality === 'low') return;
-  const scale = world.reduceShake ? 0.28 : 1;
-  const maxIntensity = world.reduceShake ? 4.5 : 15;
+  if (world.quality === 'low' || world.screenShakeEnabled === false) return;
+  const softened = world.reduceShake || world.reducedMotion;
+  const scale = softened ? 0.25 : 1;
+  const maxIntensity = softened ? 3.5 : 14;
   world.shakeIntensity = Math.min(
     maxIntensity,
     Math.max(world.shakeIntensity, intensity * scale)
   );
-  world.shakeTimer = Math.max(world.shakeTimer, duration * (world.reduceShake ? 0.65 : 1));
+  world.shakeTimer = Math.max(world.shakeTimer, duration * (softened ? 0.6 : 1));
 }
 
 export function triggerScreenFlash(
@@ -370,17 +397,20 @@ export function triggerScreenFlash(
   alpha: number,
   duration = 0.14
 ): void {
-  if (world.reduceFlash) return;
-  const clampedAlpha = world.quality === 'low' ? alpha * 0.45 : alpha;
+  if (world.reduceFlash || world.reducedMotion) return;
+  const intensityMult = world.hitFlashIntensity ?? 1;
+  if (intensityMult <= 0.02) return;
+  const clampedAlpha =
+    (world.quality === 'low' ? alpha * 0.45 : alpha) * Math.max(0, Math.min(1.2, intensityMult));
   if (world.screenFlash) {
     world.screenFlash.color = color;
-    world.screenFlash.alpha = Math.min(0.55, clampedAlpha);
+    world.screenFlash.alpha = Math.min(0.45, clampedAlpha);
     world.screenFlash.life = duration;
     world.screenFlash.maxLife = duration;
   } else {
     world.screenFlash = {
       color,
-      alpha: Math.min(0.55, clampedAlpha),
+      alpha: Math.min(0.45, clampedAlpha),
       life: duration,
       maxLife: duration,
     };
@@ -394,7 +424,7 @@ export function triggerCameraZoom(
   focusY: number,
   duration = 0.26
 ): void {
-  if (world.quality === 'low' || world.reduceShake) return;
+  if (world.quality === 'low' || world.reduceShake || world.reducedMotion) return;
   world.camera.targetZoom = Math.min(1.16, Math.max(1.0, targetZoom));
   world.camera.targetFocusX = focusX;
   world.camera.targetFocusY = focusY;
@@ -452,6 +482,9 @@ export function stepVfxWorld(
     ft.life -= dt;
     if (ft.life <= 0) {
       floatingTexts.splice(i, 1);
+      if (world.floatingTextPool && world.floatingTextPool.length < 30) {
+        world.floatingTextPool.push(ft);
+      }
       continue;
     }
     ft.y += ft.vy * dt;

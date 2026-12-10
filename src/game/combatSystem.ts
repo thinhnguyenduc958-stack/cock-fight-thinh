@@ -1,4 +1,5 @@
 import {soundEngine} from '../audio/soundEngine';
+import {getHeroCombatProfile} from '../data/roosters';
 import {
   Fighter,
   HazardZone,
@@ -287,14 +288,17 @@ function emitImpactEffect(
 
   defender.vx += nx * knockbackForce;
   defender.vy += ny * knockbackForce;
-  if (knockbackForce >= 260) {
-    defender.knockbackTimer = Math.max(defender.knockbackTimer, 0.18);
+  if (knockbackForce >= 120) {
+    defender.knockbackTimer = Math.max(
+      defender.knockbackTimer,
+      knockbackForce >= 180 ? 0.15 : 0.1
+    );
   }
-  defender.recoilX = nx * (isSkill || isCrit ? 10 : 5.5);
-  defender.recoilY = ny * (isSkill || isCrit ? 10 : 5.5);
+  defender.recoilX = nx * (isSkill || isCrit ? 9.5 : 5);
+  defender.recoilY = ny * (isSkill || isCrit ? 9.5 : 5);
 
-  defender.hitFlashTimer = isSkill || isCrit ? 0.17 : 0.12;
-  defender.squashTimer = isSkill || isCrit ? 0.2 : 0.14;
+  defender.hitFlashTimer = isSkill || isCrit ? 0.095 : 0.055;
+  defender.squashTimer = 0.12;
   defender.hitFlashColor =
     actionTag.includes('VOLT')
       ? '#7DD3FC'
@@ -402,11 +406,19 @@ function emitImpactEffect(
     soundEngine.playCombo(attacker.comboCount);
   }
 
-  soundEngine.playHit(isCrit);
-  triggerShake(world, isCrit || isSkill ? 7.5 : 3.8, isCrit || isSkill ? 0.15 : 0.09);
+  if (isCrit || knockbackForce >= 260) {
+    soundEngine.playHeavyHit();
+  } else {
+    soundEngine.playHit(false);
+  }
+  triggerShake(world, isCrit || isSkill ? 7.5 : 2.5, isCrit || isSkill ? 0.18 : 0.08);
 
   if (isCrit) {
-    triggerScreenFlash(world, '#FEF08A', 0.16, 0.08);
+    triggerScreenFlash(world, '#FEF08A', 0.14, 0.07);
+  }
+  if (!world.koPendingWinner && !world.reducedMotion) {
+    const hitStopDur = isCrit ? 0.085 : isSkill ? 0.055 : 0.032;
+    world.hitStopTimer = Math.min(0.115, Math.max(world.hitStopTimer, hitStopDur));
   }
 
   if (isCrit || attacker.comboCount >= 3 || isSkill) {
@@ -439,16 +451,33 @@ export function applyDamage(
     spawnFloatingText(world, defender.x, defender.y, 'MIỄN THƯƠNG!', '#FDE047', 0.95);
     return false;
   }
-  if (defender.dodgeInvulnTimer > 0 || defender.dodgeTimer > 0.04) {
-    if (defender.dodgeCounterTimer <= 0.25) {
-      defender.dodgeCounterTimer = 1.6;
+  if (defender.dodgeInvulnTimer > 0) {
+    if (defender.perfectDodgeCooldown <= 0) {
+      defender.perfectDodgeCooldown = 1.25;
+      defender.dodgeCounterTimer = 1.8;
+      defender.rage = Math.min(defender.maxRage, defender.rage + 22);
       if (defender.id === 'player') {
         world.stats.perfectDodges += 1;
       } else {
         world.stats.p2PerfectDodges += 1;
       }
       awardMatchExp(world, defender, 12, false);
-      spawnFloatingText(world, defender.x, defender.y - 16, 'NÉ HOÀN HẢO!', '#38BDF8', 1.04);
+      spawnFloatingText(world, defender.x, defender.y - 18, 'NÉ HOÀN HẢO!', '#38BDF8', 1.1, {
+        isCombo: true,
+      });
+      spawnShockwave(world, {
+        x: defender.x,
+        y: defender.y,
+        startRadius: 14,
+        maxRadius: 88,
+        color: '#38BDF8',
+        life: 0.24,
+        lineWidth: 5,
+      });
+      soundEngine.playPerfectDodge();
+      if (!world.koPendingWinner && !world.reducedMotion) {
+        world.slowMoTimer = Math.max(world.slowMoTimer, 0.14);
+      }
     }
     return false;
   }
@@ -547,6 +576,7 @@ export function applyDamage(
   const dmg = Math.min(maxSingleHitCap, Math.max(6, uncappedDmg));
 
   defender.hp = Math.max(0, defender.hp - dmg);
+  defender.displayHpDelayTimer = 0.3;
   defender.recentDamageTaken += dmg;
   defender.comboDecayTimer = 2.6;
 
@@ -593,6 +623,24 @@ export function applyDamage(
     attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + gain);
   }
   defender.energy = Math.min(defender.maxEnergy, defender.energy + 5);
+
+  const isUltimateHit =
+    actionTag.includes('_O_') ||
+    actionTag.includes('PHOENIX') ||
+    actionTag.includes('THUNDER_GOD') ||
+    actionTag.includes('IRON_EMPEROR') ||
+    actionTag.includes('TEMPEST_GOD') ||
+    actionTag.includes('ECLIPSE') ||
+    actionTag.includes('SUNBIRD');
+  if (!isProc && !isUltimateHit && attacker.rageHitCooldown <= 0 && dmg > 0) {
+    attacker.rageHitCooldown = 0.25;
+    const rageGain = isNormalFinisher ? 14 : isSkill ? 11 : 10;
+    attacker.rage = Math.min(attacker.maxRage, attacker.rage + rageGain);
+  }
+  if (defender.rageHurtCooldown <= 0 && dmg > 0) {
+    defender.rageHurtCooldown = 0.35;
+    defender.rage = Math.min(defender.maxRage, defender.rage + 7);
+  }
 
   if (!isProc) {
     if (attacker.comboResetTimer > 0) {
@@ -780,11 +828,34 @@ export function applyDamage(
   }
 
   if (defender.hp <= 0 && !world.koPendingWinner) {
+    if (world.mode === 'TRAINING') {
+      defender.hp = defender.maxHp;
+      defender.displayHp = defender.maxHp;
+      defender.displayHpDelayTimer = 0;
+      defender.stunTimer = 0;
+      defender.rootTimer = 0;
+      defender.slowTimer = 0;
+      spawnShockwave(world, {
+        x: defender.x,
+        y: defender.y,
+        startRadius: 16,
+        maxRadius: 96,
+        color: '#4ADE80',
+        life: 0.28,
+        lineWidth: 5,
+      });
+      spawnFloatingText(world, defender.x, defender.y - 28, 'HỒI PHỤC TẬP LUYỆN!', '#4ADE80', 1.15, {
+        isCombo: true,
+      });
+      return true;
+    }
     awardFighterGold(attacker, 180);
     awardMatchExp(world, attacker, 140, true);
     world.koPendingWinner = attacker.id;
+    world.hitStopTimer = 0;
     world.slowMoTimer = 0.72;
     world.crowdExcitementTimer = 2.6;
+    soundEngine.playKnockout();
     triggerShake(world, 13, 0.3);
     triggerScreenFlash(world, '#FFFFFF', 0.3, 0.16);
     triggerCameraZoom(world, 1.13, defender.x, defender.y, 0.55);
@@ -803,9 +874,12 @@ export function applyBossDamageToFighter(
   knockbackForce: number
 ): void {
   if (defender.hp <= 0 || defender.invulnerableTimer > 0) return;
-  if (defender.dodgeInvulnTimer > 0 || defender.dodgeTimer > 0.04) {
-    if (defender.dodgeCounterTimer <= 0.25) {
+  if (defender.dodgeInvulnTimer > 0) {
+    if (defender.perfectDodgeCooldown <= 0) {
+      defender.perfectDodgeCooldown = 1.25;
       defender.dodgeCounterTimer = 1.6;
+      defender.rage = Math.min(defender.maxRage, defender.rage + 15);
+      soundEngine.playPerfectDodge();
       spawnFloatingText(world, defender.x, defender.y - 16, 'NÉ ĐÒN BOSS!', '#38BDF8', 0.96);
     }
     return;
@@ -917,14 +991,15 @@ export function canActivateSkill(actor: Fighter, slotIndex: number): boolean {
     return false;
   }
   if (slot.cooldown > 0) return false;
+  if (slotIndex === 4 && actor.rage < actor.maxRage) return false;
   if (actor.energy < slot.energyCost) return false;
   if (slot.chargesRemaining !== null && slot.chargesRemaining <= 0) return false;
   return true;
 }
 
 /**
- * 4-Hit Zero-Cooldown Normal Attack Chain (Click/Hold Mouse, Mobile Attack Button, or P2 Numpad0).
- * Paced smoothly by animation cycle & attackSpeedBonus (NO skill cooldown).
+ * 4-Hit Zero-Cooldown Normal Attack Chain (P1 J, Mobile Attack Button, or P2 Numpad1/M).
+ * Paced smoothly by animation cycle & attackSpeedBonus (NO skill cooldown), with hero-distinct Hit-4 flair.
  */
 export function performNormalAttack(
   world: ArenaWorld,
@@ -955,13 +1030,20 @@ export function performNormalAttack(
   actor.normalComboResetTimer = 1.45;
 
   const aspScale = 1 + actor.computedStats.attackSpeedBonus;
-  const cycleDur = actor.normalAttackCycleDuration || Math.max(0.21, 0.33 / aspScale);
+  const profile = getHeroCombatProfile(actor.rooster.id);
+  const cycleDur = Math.max(0.2, profile.attackCycleSec / aspScale);
   actor.attackCooldown = cycleDur;
   actor.attackCooldownMax = cycleDur;
-  actor.attackWindup = Math.max(0.025, (step === 3 ? 0.055 : 0.04) / aspScale);
+  actor.normalAttackCycleDuration = cycleDur;
+  actor.attackWindup = Math.max(0.024, (step === 3 ? 0.052 : 0.038) / aspScale);
   actor.attackActive = Math.max(0.08, 0.11 / aspScale);
   actor.attackHasHit = false;
-  actor.squashTimer = 0.16;
+  actor.squashTimer = 0.12;
+  if (actor.id === 'player') {
+    world.stats.attacksAttempted += 1;
+  } else {
+    world.stats.p2AttacksAttempted += 1;
+  }
 
   const lunge = step === 3 ? 165 : 95;
   actor.vx += Math.cos(actor.angle) * lunge;
@@ -969,17 +1051,46 @@ export function performNormalAttack(
 
   const swingOffsets = [-0.26, 0.26, -0.34, 0];
   const isFinisher = step === 3;
+  const heroId = actor.rooster.id;
+  const baseArc = heroId === 'iron' ? 0.92 : 0.78;
   spawnSlash(world, {
     x: actor.x + Math.cos(actor.angle) * (isFinisher ? 30 : 24),
     y: actor.y + Math.sin(actor.angle) * (isFinisher ? 30 : 24),
     angle: actor.angle + swingOffsets[step],
-    radius: isFinisher ? 76 : 58,
+    radius: isFinisher ? 78 : 58,
     color: actor.rooster.palette.accent,
     coreColor: isFinisher ? '#FEF08A' : '#FFFFFF',
     life: isFinisher ? 0.22 : 0.14,
-    arcSpan: isFinisher ? Math.PI * 1.15 : Math.PI * 0.78,
+    arcSpan: isFinisher ? Math.PI * 1.18 : Math.PI * baseArc,
     thickness: isFinisher ? 15 : 9,
   });
+
+  if (world.quality !== 'low') {
+    const pKind =
+      heroId === 'pyro'
+        ? 'ember'
+        : heroId === 'volt'
+          ? 'spark'
+          : heroId === 'gale'
+            ? 'leaf'
+            : heroId === 'solar'
+              ? 'star'
+              : 'shard';
+    spawnParticles(
+      world,
+      actor.x + Math.cos(actor.angle) * 28,
+      actor.y + Math.sin(actor.angle) * 28,
+      isFinisher ? 6 : 2,
+      [actor.rooster.palette.accent, actor.rooster.palette.comb, '#FFFFFF'],
+      pKind,
+      45,
+      145,
+      3,
+      6.5,
+      isFinisher ? 0.28 : 0.18,
+      {angleCenter: actor.angle, spread: 1.4, additive: pKind !== 'leaf'}
+    );
+  }
 
   if (isFinisher) {
     spawnShockwave(world, {
@@ -991,6 +1102,9 @@ export function performNormalAttack(
       life: 0.2,
       lineWidth: 5,
     });
+    if (heroId === 'gale') {
+      actor.speedBoostTimer = Math.max(actor.speedBoostTimer, 0.75);
+    }
     onFighterNormalFinisherPassive(world, actor, target, (opts) =>
       spawnProjectilePooled(world, opts)
     );
@@ -1006,7 +1120,8 @@ export function tryDodge(
   dirX: number,
   dirY: number
 ): boolean {
-  // Dodge has ZERO cooldown (dodgeCooldownMax = 0) and is gated only by active states/CC
+  // Dodge has ZERO cooldown (dodgeCooldownMax = 0) and supports tap or hold,
+  // while invulnerability frames are gated by dodgeIFrameCooldown to prevent infinite invincibility abuse.
   if (
     actor.dodgeTimer > 0 ||
     actor.dashTimer > 0 ||
@@ -1029,8 +1144,13 @@ export function tryDodge(
 
   actor.dodgeDirX = dx;
   actor.dodgeDirY = dy;
-  actor.dodgeTimer = 0.22;
-  actor.dodgeInvulnTimer = 0.14;
+  actor.dodgeTimer = 0.2;
+  if (actor.dodgeIFrameCooldown <= 0) {
+    actor.dodgeInvulnTimer = 0.14;
+    actor.dodgeIFrameCooldown = 0.48;
+  } else {
+    actor.dodgeInvulnTimer = 0;
+  }
   actor.dodgeCooldown = 0;
   actor.dodgeCooldownMax = 0;
   actor.castLockTimer = 0;
@@ -1097,24 +1217,31 @@ export function tryActivateSkillSlot(
 
   actor.energy -= slot.energyCost;
   slot.cooldown = slot.cooldownMax;
+  if (slotIndex === 4) {
+    actor.rage = 0;
+    if (actor.id === 'player') {
+      world.stats.ultimatesUsed += 1;
+    } else {
+      world.stats.p2UltimatesUsed += 1;
+    }
+    soundEngine.playUltimate();
+  }
   if (slot.chargesRemaining !== null) {
     slot.chargesRemaining = Math.max(0, slot.chargesRemaining - 1);
   }
 
-  actor.skillAnimTimer = slotIndex === 0 ? 0.24 : 0.42;
+  actor.skillAnimTimer = 0.42;
   actor.activeSkillSlot = slotIndex;
   actor.activeSkillName = def.name;
-  actor.activeSkillBannerTimer = slotIndex === 0 ? 0.9 : 1.45;
+  actor.activeSkillBannerTimer = 1.45;
   actor.activeSkillBannerColor = def.accentColor;
   if (actor.id === 'player') {
     world.stats.skillsUsed += 1;
   } else {
     world.stats.p2SkillsUsed += 1;
   }
-  if (slotIndex > 0) {
-    spawnFloatingText(world, actor.x, actor.y - 16, `${def.name.toUpperCase()}!`, def.accentColor, 1.08);
-    triggerHaptic(world, 24);
-  }
+  spawnFloatingText(world, actor.x, actor.y - 16, `${def.name.toUpperCase()}!`, def.accentColor, 1.08);
+  triggerHaptic(world, 24);
   actor.squashTimer = 0.22;
 
   onFighterSkillCastPassive(world, actor, slotIndex);
@@ -1140,7 +1267,7 @@ export function applyFighterCommand(
   if (cmd.attackQueued || cmd.normalAttackHeld) {
     performNormalAttack(world, actor, target);
   }
-  if (cmd.dodgeQueued) {
+  if (cmd.dodgeQueued || cmd.dodgeHeld) {
     tryDodge(world, actor, cmd.moveX, cmd.moveY);
   }
 }
@@ -1161,6 +1288,7 @@ export function updateFighterTimers(world: ArenaWorld, fighter: Fighter, dt: num
   fighter.dodgeCooldown = 0;
   fighter.dodgeTimer = Math.max(0, fighter.dodgeTimer - dt);
   fighter.dodgeInvulnTimer = Math.max(0, fighter.dodgeInvulnTimer - dt);
+  fighter.dodgeIFrameCooldown = Math.max(0, fighter.dodgeIFrameCooldown - dt);
   fighter.dodgeCounterTimer = Math.max(0, fighter.dodgeCounterTimer - dt);
   fighter.skillAnimTimer = Math.max(0, fighter.skillAnimTimer - dt);
   fighter.activeSkillBannerTimer = Math.max(0, fighter.activeSkillBannerTimer - dt);
@@ -1172,11 +1300,20 @@ export function updateFighterTimers(world: ArenaWorld, fighter: Fighter, dt: num
   fighter.fireDashChargeTimer = Math.max(0, fighter.fireDashChargeTimer - dt);
   fighter.fireDashTimer = Math.max(0, fighter.fireDashTimer - dt);
 
+  fighter.rageHitCooldown = Math.max(0, fighter.rageHitCooldown - dt);
+  fighter.rageHurtCooldown = Math.max(0, fighter.rageHurtCooldown - dt);
+  fighter.perfectDodgeCooldown = Math.max(0, fighter.perfectDodgeCooldown - dt);
+
   if (fighter.displayHp > fighter.hp) {
-    const drain = Math.max(45 * dt, (fighter.displayHp - fighter.hp) * Math.min(1, dt * 6.5));
-    fighter.displayHp = Math.max(fighter.hp, fighter.displayHp - drain);
+    if (fighter.displayHpDelayTimer > 0) {
+      fighter.displayHpDelayTimer = Math.max(0, fighter.displayHpDelayTimer - dt);
+    } else {
+      const drain = Math.max(55 * dt, (fighter.displayHp - fighter.hp) * Math.min(1, dt * 7));
+      fighter.displayHp = Math.max(fighter.hp, fighter.displayHp - drain);
+    }
   } else {
     fighter.displayHp = fighter.hp;
+    fighter.displayHpDelayTimer = 0;
   }
 
   if (fighter.comboDecayTimer > 0) {
@@ -1413,15 +1550,17 @@ export function updateAttackFrames(
   }
 
   if (attacker.attackActive > 0) {
-    attacker.attackActive -= dt;
+    const prevActive = attacker.attackActive;
+    attacker.attackActive = Math.max(0, attacker.attackActive - dt);
     if (!attacker.attackHasHit) {
       const executedStep = (attacker.normalAttackStep + 3) % 4;
       const isFinisher = executedStep === 3;
       const stepMults = [0.88, 0.96, 1.06, 1.38];
+      const profile = getHeroCombatProfile(attacker.rooster.id);
       const dx = defender.x - attacker.x;
       const dy = defender.y - attacker.y;
       const dist = Math.hypot(dx, dy);
-      const reach = (attacker.rooster.id === 'gale' ? 102 : 95) + (isFinisher ? 16 : 0);
+      const reach = profile.attackReach + (isFinisher ? 16 : 0);
       if (dist <= reach) {
         const angleToDef = Math.atan2(dy, dx);
         let diff = angleToDef - attacker.angle;
@@ -1429,8 +1568,16 @@ export function updateAttackFrames(
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (Math.abs(diff) <= (isFinisher ? 1.5 : 1.32)) {
           attacker.attackHasHit = true;
-          const kb = (attacker.rooster.id === 'iron' ? 215 : 165) + (isFinisher ? 135 : 0);
-          applyDamage(
+          const heroId = attacker.rooster.id;
+          const kb =
+            profile.knockbackBase +
+            (isFinisher ? (heroId === 'iron' ? 200 : 135) : 0);
+          const forceCrit =
+            isFinisher &&
+            heroId === 'shadow' &&
+            (attacker.stealthTimer > 0 || attacker.passiveActiveTimer > 0);
+          const slowDur = isFinisher && heroId === 'volt' ? 0.35 : 0;
+          const hitOk = applyDamage(
             world,
             attacker,
             defender,
@@ -1438,14 +1585,18 @@ export function updateAttackFrames(
             kb,
             `NORMAL_HIT_${executedStep + 1}`,
             false,
-            false,
+            forceCrit,
             0,
-            0,
+            slowDur,
             false,
             0,
             0,
             isFinisher
           );
+          if (hitOk && isFinisher && heroId === 'solar' && attacker.hp > 0) {
+            const solarHeal = Math.max(10, Math.round(attacker.maxHp * 0.02));
+            applyHealPulse(world, attacker, solarHeal);
+          }
         }
       }
       if (!attacker.attackHasHit && world.boss.active) {
@@ -1457,6 +1608,14 @@ export function updateAttackFrames(
           damageBoss(world, attacker, attacker.computedStats.attackDamage * stepMults[executedStep], false);
         }
       }
+    }
+    if (
+      prevActive > 0 &&
+      attacker.attackActive <= 0 &&
+      !attacker.attackHasHit &&
+      (attacker.id === 'player' || world.mode === 'LOCAL_2P')
+    ) {
+      soundEngine.playMiss();
     }
   }
 }
@@ -1824,6 +1983,10 @@ export function integrateMovement(
         kind: 'dodge',
       });
     }
+  } else if (fighter.knockbackTimer > 0) {
+    const kbDamp = Math.pow(0.045, dt);
+    fighter.vx *= kbDamp;
+    fighter.vy *= kbDamp;
   } else {
     const speedMult =
       (fighter.speedBoostTimer > 0 ? 1.35 : 1) * (fighter.slowTimer > 0 ? 0.65 : 1);
@@ -1833,7 +1996,7 @@ export function integrateMovement(
     const isMovingInput = moveMagSq > 0.01;
 
     const responseRate =
-      fighter.hitFlashTimer > 0 ? 11 : isMovingInput ? 44 : 38;
+      fighter.hitFlashTimer > 0 ? 14 : isMovingInput ? 44 : 38;
     const blend = 1 - Math.exp(-responseRate * dt);
     fighter.vx += (targetVx - fighter.vx) * blend;
     fighter.vy += (targetVy - fighter.vy) * blend;

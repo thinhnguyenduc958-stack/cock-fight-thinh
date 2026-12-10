@@ -1,5 +1,5 @@
-import React, {useEffect, useMemo, useState} from 'react';
-import {Coins, Shield, Sparkles, Sword, Trash2, X} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Coins, Shield, Sparkles, Sword, Trash2, X, Zap} from 'lucide-react';
 import {
   EQUIPMENT_CATEGORIES,
   EQUIPMENT_ITEMS,
@@ -40,6 +40,9 @@ interface EquipmentShopModalProps {
   mode: GameMode;
   activeBuyer: 'player' | 'enemy';
   onChangeBuyer: (buyer: 'player' | 'enemy') => void;
+  autoBuyEnabled: boolean;
+  p2AutoBuyEnabled?: boolean;
+  onToggleAutoBuy: (buyer: 'player' | 'enemy') => void;
   playerSnapshot: ShopFighterSnapshot;
   enemySnapshot: ShopFighterSnapshot;
   onBuyItem: (buyer: 'player' | 'enemy', itemId: EquipmentIconId) => void;
@@ -52,6 +55,9 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
   mode,
   activeBuyer,
   onChangeBuyer,
+  autoBuyEnabled,
+  p2AutoBuyEnabled = false,
+  onToggleAutoBuy,
   playerSnapshot,
   enemySnapshot,
   onBuyItem,
@@ -62,11 +68,11 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
   const [selectedBuildId, setSelectedBuildId] = useState<BuildArchetypeId | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<EquipmentIconId>('kiem_cuong_phong');
   const [feedbackMsg, setFeedbackMsg] = useState<{text: string; ok: boolean} | null>(null);
+  const itemCardRefs = useRef<Partial<Record<EquipmentIconId, HTMLDivElement | null>>>({});
 
   const buyer =
-    (mode === 'LOCAL_2P' || mode === 'ONLINE') && activeBuyer === 'enemy'
-      ? enemySnapshot
-      : playerSnapshot;
+    mode === 'LOCAL_2P' && activeBuyer === 'enemy' ? enemySnapshot : playerSnapshot;
+  const buyerAutoBuy = buyer.id === 'enemy' ? p2AutoBuyEnabled : autoBuyEnabled;
   const recommendedArch = ROOSTER_RECOMMENDED_BUILD[buyer.roosterId];
 
   useEffect(() => {
@@ -103,75 +109,178 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
     return base;
   }, [category, selectedBuildId]);
 
-  const selectedItem = EQUIPMENT_MAP[selectedItemId] ?? EQUIPMENT_ITEMS[0];
+  const selectedItem = EQUIPMENT_MAP[selectedItemId] ?? filteredItems[0] ?? EQUIPMENT_ITEMS[0];
   const selectedOwnedIndex = buyer.inventory.findIndex((i) => i.itemId === selectedItem.id);
   const isOwned = selectedOwnedIndex >= 0;
   const isFull = buyer.inventory.length >= MAX_INVENTORY_SLOTS;
   const canAfford = buyer.gold >= selectedItem.price;
 
+  const handleBuy = useCallback(
+    (itemId: EquipmentIconId) => {
+      const def = EQUIPMENT_MAP[itemId];
+      if (!def) return;
+      if (ownedSet.has(itemId)) {
+        setFeedbackMsg({text: 'Chiến kê đã sở hữu trang bị này!', ok: false});
+        return;
+      }
+      if (buyer.inventory.length >= MAX_INVENTORY_SLOTS) {
+        setFeedbackMsg({text: 'Túi đồ đã đầy (6/6 ô)! Hãy bán bớt 1 món.', ok: false});
+        return;
+      }
+      if (buyer.gold < def.price) {
+        setFeedbackMsg({
+          text: `Cần thêm ${def.price - buyer.gold} Vàng để mua ${def.name}.`,
+          ok: false,
+        });
+        return;
+      }
+      onBuyItem(buyer.id, itemId);
+      setFeedbackMsg({text: `Đã trang bị ${def.name}!`, ok: true});
+    },
+    [buyer.gold, buyer.id, buyer.inventory.length, onBuyItem, ownedSet]
+  );
+
+  const handleSell = useCallback(
+    (slotIdx: number) => {
+      const entry = buyer.inventory[slotIdx];
+      if (!entry) return;
+      const def = EQUIPMENT_MAP[entry.itemId];
+      const refund = getSellValue(entry.purchasePrice);
+      onSellSlot(buyer.id, slotIdx);
+      setFeedbackMsg({
+        text: `Đã bán ${def?.name ?? 'trang bị'} (+${refund} Vàng)`,
+        ok: true,
+      });
+    },
+    [buyer.id, buyer.inventory, onSellSlot]
+  );
+
+  // Ensure selectedItemId stays in filtered list when switching category/build
+  useEffect(() => {
+    if (!open || filteredItems.length === 0) return;
+    if (!filteredItems.some((item) => item.id === selectedItemId)) {
+      setSelectedItemId(filteredItems[0].id);
+    }
+  }, [filteredItems, open, selectedItemId]);
+
+  // Keyboard-only non-blocking Shop navigation (Arrows move items, Tab switches category, Enter buys/sells)
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        if (filteredItems.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cols = window.innerWidth >= 640 ? 2 : 1;
+        const curIdx = Math.max(
+          0,
+          filteredItems.findIndex((it) => it.id === selectedItem.id)
+        );
+        let nextIdx = curIdx;
+        if (e.code === 'ArrowRight') nextIdx = (curIdx + 1) % filteredItems.length;
+        else if (e.code === 'ArrowLeft')
+          nextIdx = (curIdx - 1 + filteredItems.length) % filteredItems.length;
+        else if (e.code === 'ArrowDown')
+          nextIdx = curIdx + cols < filteredItems.length ? curIdx + cols : curIdx % cols;
+        else if (e.code === 'ArrowUp')
+          nextIdx =
+            curIdx - cols >= 0
+              ? curIdx - cols
+              : Math.max(
+                  0,
+                  Math.min(
+                    filteredItems.length - 1,
+                    curIdx + Math.floor((filteredItems.length - 1) / cols) * cols
+                  )
+                );
+        const nextItem = filteredItems[nextIdx];
+        if (nextItem) {
+          setSelectedItemId(nextItem.id);
+          itemCardRefs.current[nextItem.id]?.scrollIntoView({block: 'nearest'});
+        }
+        return;
+      }
+
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        const catIds = EQUIPMENT_CATEGORIES.map((c) => c.id);
+        const curCatIdx = selectedBuildId ? -1 : catIds.indexOf(category);
+        const delta = e.shiftKey ? -1 : 1;
+        const nextCatIdx =
+          curCatIdx === -1
+            ? 0
+            : (curCatIdx + delta + catIds.length) % catIds.length;
+        setSelectedBuildId(null);
+        setCategory(catIds[nextCatIdx]);
+        return;
+      }
+
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selectedOwnedIndex >= 0) {
+          handleSell(selectedOwnedIndex);
+        } else {
+          handleBuy(selectedItem.id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    category,
+    filteredItems,
+    handleBuy,
+    handleSell,
+    open,
+    selectedBuildId,
+    selectedItem.id,
+    selectedOwnedIndex,
+  ]);
+
   if (!open) return null;
 
-  const handleBuy = (itemId: EquipmentIconId) => {
-    const def = EQUIPMENT_MAP[itemId];
-    if (!def) return;
-    if (ownedSet.has(itemId)) {
-      setFeedbackMsg({text: 'Chiến kê đã sở hữu trang bị này!', ok: false});
-      return;
-    }
-    if (buyer.inventory.length >= MAX_INVENTORY_SLOTS) {
-      setFeedbackMsg({text: 'Túi đồ đã đầy (6/6 ô)! Hãy bán bớt 1 món.', ok: false});
-      return;
-    }
-    if (buyer.gold < def.price) {
-      setFeedbackMsg({text: `Cần thêm ${def.price - buyer.gold} Vàng để mua ${def.name}.`, ok: false});
-      return;
-    }
-    onBuyItem(buyer.id, itemId);
-    setFeedbackMsg({text: `Đã trang bị ${def.name}!`, ok: true});
-  };
-
-  const handleSell = (slotIdx: number) => {
-    const entry = buyer.inventory[slotIdx];
-    if (!entry) return;
-    const def = EQUIPMENT_MAP[entry.itemId];
-    const refund = getSellValue(entry.purchasePrice);
-    onSellSlot(buyer.id, slotIdx);
-    setFeedbackMsg({
-      text: `Đã bán ${def?.name ?? 'trang bị'} (+${refund} Vàng)`,
-      ok: true,
-    });
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-[3px] p-2 sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-2xl border-2 border-amber-400/50 bg-slate-900/95 text-white shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="pointer-events-none fixed inset-y-0 right-0 z-30 flex items-center justify-end p-2 sm:p-3 w-full max-w-[540px] md:max-w-[600px]">
+      <div className="pointer-events-auto w-full max-h-[94dvh] flex flex-col rounded-2xl border-2 border-amber-400/65 bg-slate-900/95 text-white shadow-2xl overflow-hidden">
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-white/10">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300">
-              <Sword className="w-5 h-5" />
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-white/10">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 shrink-0">
+              <Sword className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-display font-black text-base sm:text-lg tracking-wide text-amber-300">
+                <h2 className="font-display font-black text-sm sm:text-base tracking-wide text-amber-300">
                   CỬA HÀNG TRANG BỊ
                 </h2>
-                <span className="hidden sm:inline text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                  TRẬN ĐẤU VẪN TIẾP DIỄN
+                <span className="hidden sm:inline text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  VỪA ĐÁNH VỪA MUA
                 </span>
               </div>
-              <p className="text-[11px] text-slate-300">
-                Bấm <span className="font-bold text-white">B</span> hoặc{' '}
-                <span className="font-bold text-white">ESC</span> để đóng nhanh
+              <p className="text-[10px] text-slate-300">
+                <span className="font-bold text-white">↑↓←→</span> Chọn ·{' '}
+                <span className="font-bold text-white">Tab</span> Mục ·{' '}
+                <span className="font-bold text-white">Enter</span> Mua/Bán ·{' '}
+                <span className="font-bold text-white">B/ESC</span> Đóng
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onToggleAutoBuy(buyer.id)}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black border flex items-center gap-1 transition cursor-pointer ${
+              buyerAutoBuy
+                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                : 'bg-slate-800 border-white/15 text-slate-300 hover:text-white'
+            }`}
+            title="Bật/Tắt Tự Động Mua Trang Bị (Phím R)"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>[R] Tự mua: {buyerAutoBuy ? 'BẬT' : 'TẮT'}</span>
+          </button>
 
           {/* Local 2P Buyer Switcher */}
           {mode === 'LOCAL_2P' && (
@@ -362,7 +471,7 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {filteredItems.map((item) => {
                 const owned = ownedSet.has(item.id);
                 const affordable = buyer.gold >= item.price;
@@ -371,10 +480,13 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
                 return (
                   <div
                     key={item.id}
+                    ref={(el) => {
+                      itemCardRefs.current[item.id] = el;
+                    }}
                     onClick={() => setSelectedItemId(item.id)}
                     className={`rounded-xl border p-2.5 flex flex-col justify-between gap-2 transition cursor-pointer ${
                       isSelected
-                        ? 'bg-slate-800 border-amber-400 shadow-[0_0_0_1px_rgba(251,191,36,0.45)]'
+                        ? 'bg-slate-800 border-amber-400 shadow-[0_0_0_2px_rgba(251,191,36,0.55)]'
                         : owned
                           ? 'bg-emerald-950/35 border-emerald-500/45 hover:border-emerald-400'
                           : 'bg-slate-800/65 border-white/10 hover:border-white/30'
@@ -458,7 +570,7 @@ export const EquipmentShopModal: React.FC<EquipmentShopModalProps> = ({
           </div>
 
           {/* Detail Inspector Drawer */}
-          <div className="w-full md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/75 p-3 sm:p-4 flex flex-col justify-between gap-3">
+          <div className="w-full md:w-56 shrink-0 border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/75 p-3 flex flex-col justify-between gap-3">
             <div className="space-y-3 overflow-y-auto">
               <div className="flex items-center gap-3">
                 <div

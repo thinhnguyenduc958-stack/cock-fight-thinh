@@ -5,6 +5,7 @@ import {
   ArenaTier,
   CombatSkillDef,
   CombatSkillId,
+  HeroCombatProfile,
   RoosterDefinition,
   RoosterId,
 } from '../types/game';
@@ -97,6 +98,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       description: 'Mỗi đòn trúng tích 1 tầng Nhiệt Huyết (tối đa 5 tầng, +4% sát thương/tầng). Đủ 5 tầng đòn kế gây thêm sát thương thiêu đốt!',
       accentColor: '#F97316',
     },
+    combatProfile: {
+      attackCycleSec: 0.33,
+      attackReach: 96,
+      knockbackBase: 175,
+    },
     unlockCost: 0,
     combStyle: 'flame',
     palette: {
@@ -140,6 +146,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       name: 'Tích Điện',
       description: 'Di chuyển và tung chiêu tích Nạp Điện (0–100%). Đạt 100% đòn đánh hoặc chiêu kế tiếp phóng Tia Sét Phụ gây choáng nhẹ 0.25s!',
       accentColor: '#38BDF8',
+    },
+    combatProfile: {
+      attackCycleSec: 0.29,
+      attackReach: 94,
+      knockbackBase: 155,
     },
     unlockCost: 350,
     combStyle: 'lightning',
@@ -185,6 +196,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       description: 'Giảm 8% sát thương kỹ năng nhận vào. Cứ mỗi 7 giây tạo hộ thuẫn thép hồi 3.5% HP tối đa; Đòn kết thứ 4 cộng thêm sát thương theo Giáp!',
       accentColor: '#60A5FA',
     },
+    combatProfile: {
+      attackCycleSec: 0.37,
+      attackReach: 98,
+      knockbackBase: 225,
+    },
     unlockCost: 550,
     combStyle: 'horned',
     palette: {
@@ -228,6 +244,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       name: 'Thuận Phong',
       description: 'Di chuyển liên tục tăng +10% Tốc chạy và +12% Tốc đánh; đòn đánh thường thứ 4 phóng thêm 1 Lưỡi Gió xuyên tầm trung!',
       accentColor: '#10B981',
+    },
+    combatProfile: {
+      attackCycleSec: 0.28,
+      attackReach: 106,
+      knockbackBase: 160,
     },
     unlockCost: 750,
     combStyle: 'crest',
@@ -273,6 +294,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       description: 'Sau khi Né đòn hoặc dùng Ảnh Bộ, trong 2.2 giây nhận +28% Chí mạng và +18% Xuyên giáp cho đòn kế tiếp!',
       accentColor: '#A855F7',
     },
+    combatProfile: {
+      attackCycleSec: 0.29,
+      attackReach: 95,
+      knockbackBase: 165,
+    },
     unlockCost: 1050,
     combStyle: 'crescent',
     palette: {
@@ -317,6 +343,11 @@ export const ROOSTERS: RoosterDefinition[] = [
       description: 'Mỗi 4.5 giây hoặc khi dùng kỹ năng trúng đích hồi 2% HP tối đa + 5 Nội năng và tỏa vòng sáng nhẹ!',
       accentColor: '#FACC15',
     },
+    combatProfile: {
+      attackCycleSec: 0.34,
+      attackReach: 98,
+      knockbackBase: 175,
+    },
     unlockCost: 1450,
     combStyle: 'crown',
     palette: {
@@ -353,6 +384,16 @@ export const ROOSTER_MAP: Record<RoosterId, RoosterDefinition> = ROOSTERS.reduce
   },
   {} as Record<RoosterId, RoosterDefinition>
 );
+
+export function getHeroCombatProfile(roosterId: RoosterId): HeroCombatProfile {
+  return (
+    ROOSTER_MAP[roosterId]?.combatProfile ?? {
+      attackCycleSec: 0.33,
+      attackReach: 95,
+      knockbackBase: 170,
+    }
+  );
+}
 
 export const ARENA_TIERS: ArenaTier[] = [
   {

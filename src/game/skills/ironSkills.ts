@@ -6,33 +6,14 @@ import {
   triggerScreenFlash,
   triggerShake,
 } from '../vfxEngine';
-import {triggerSkill1LungeStrike} from './registry';
 import {CharacterSkillModule, SkillExecutionContext} from './types';
 
 export const IRON_SKILLS: CharacterSkillModule = {
   defs: [
     {
-      id: 'IRON_J_THIET_TRAO',
-      roosterId: 'iron',
-      slotIndex: 0,
-      key: 'J',
-      name: 'Thiết Trảo',
-      shortDesc: 'Trọng trảo đẩy văng & +14 nội năng',
-      description: 'Lao vung cánh bọc thép nện mạnh vào đối thủ, đẩy văng xa và hồi +14 nội năng.',
-      archetype: 'melee',
-      iconId: 'claw_iron',
-      energyCost: 0,
-      energyGainOnHit: 14,
-      cooldown: 3.1,
-      telegraphDuration: 0.08,
-      damageMultiplier: 1.4,
-      accentColor: '#94A3B8',
-      secondaryColor: '#FDE68A',
-    },
-    {
       id: 'IRON_K_PHAO_THEP',
       roosterId: 'iron',
-      slotIndex: 1,
+      slotIndex: 0,
       key: 'K',
       name: 'Pháo Thép',
       shortDesc: 'Bắn đạn thép nổ sóng xung kích',
@@ -49,7 +30,7 @@ export const IRON_SKILLS: CharacterSkillModule = {
     {
       id: 'IRON_L_XUNG_KICH',
       roosterId: 'iron',
-      slotIndex: 2,
+      slotIndex: 1,
       key: 'L',
       name: 'Xung Kích Khiên',
       shortDesc: 'Lao khiên sắt húc choáng nhẹ',
@@ -67,17 +48,17 @@ export const IRON_SKILLS: CharacterSkillModule = {
     {
       id: 'IRON_U_PHAO_DAI',
       roosterId: 'iron',
-      slotIndex: 3,
+      slotIndex: 2,
       key: 'U',
       name: 'Pháo Đài Thép',
       shortDesc: 'Khiên giảm 55% sát thương trong 3.8s',
       description: 'Kích hoạt giáp lục giác toàn thân giảm 55% sát thương nhận vào và đẩy nhẹ địch quanh.',
       archetype: 'shield',
       iconId: 'iron_fortress',
-      energyCost: 28,
-      cooldown: 8.2,
+      energyCost: 26,
+      cooldown: 7.6,
       telegraphDuration: 0.06,
-      damageMultiplier: 0.75,
+      damageMultiplier: 0.92,
       accentColor: '#3B82F6',
       secondaryColor: '#DBEAFE',
       legacyLink: 'IRON_SHIELD',
@@ -85,7 +66,7 @@ export const IRON_SKILLS: CharacterSkillModule = {
     {
       id: 'IRON_I_DIA_CHAN',
       roosterId: 'iron',
-      slotIndex: 4,
+      slotIndex: 3,
       key: 'I',
       name: 'Địa Chấn',
       shortDesc: 'Nện đất rung chấn làm choáng',
@@ -103,14 +84,14 @@ export const IRON_SKILLS: CharacterSkillModule = {
     {
       id: 'IRON_O_THIET_HOANG',
       roosterId: 'iron',
-      slotIndex: 5,
+      slotIndex: 4,
       key: 'O',
       name: 'Thiết Hoàng',
-      shortDesc: 'Tuyệt kỹ 3 tầng địa chấn + giáp hoàng kim',
-      description: 'Bật giáp Hoàng Kim 2.5s rồi giáng 3 vòng sóng xung kích thép liên hoàn nghiền nát đối thủ.',
+      shortDesc: 'Tuyệt kỹ 100 Nộ: 3 tầng địa chấn + giáp hoàng kim',
+      description: 'Yêu cầu 100 Nộ. Bật giáp Hoàng Kim 2.5s rồi giáng 3 vòng sóng xung kích thép liên hoàn nghiền nát đối thủ.',
       archetype: 'ultimate',
       iconId: 'iron_emperor',
-      energyCost: 56,
+      energyCost: 0,
       cooldown: 14.5,
       telegraphDuration: 0.4,
       damageMultiplier: 2.8,
@@ -129,19 +110,6 @@ export const IRON_SKILLS: CharacterSkillModule = {
 
     switch (skill.slotIndex) {
       case 0: {
-        // J: Thiết Trảo (Skill 1 heavy iron bash)
-        triggerSkill1LungeStrike(ctx, {
-          reach: 112,
-          lungeImpulse: 195,
-          knockback: 330,
-          slashColor: '#94A3B8',
-          coreColor: '#FEF3C7',
-          particleKind: 'shard',
-          sfx: 'attack_iron',
-        });
-        break;
-      }
-      case 1: {
         // K: Pháo Thép
         actor.angle = aimAngle;
         actor.castLockTimer = 0.12;
@@ -170,7 +138,7 @@ export const IRON_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('iron_cannon');
         break;
       }
-      case 2: {
+      case 1: {
         // L: Xung Kích Khiên
         actor.angle = aimAngle;
         actor.dashTimer = 0.27;
@@ -192,9 +160,9 @@ export const IRON_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('iron_shield');
         break;
       }
-      case 3: {
+      case 2: {
         // U: Pháo Đài Thép
-        const duration = 3.8 + (actor.skills[3]?.level ?? 1) * 0.2;
+        const duration = 3.8 + (actor.skills[2]?.level ?? 1) * 0.2;
         actor.shieldTimer = duration;
         actor.shieldMaxTimer = duration;
         actor.shieldHitTimer = 0;
@@ -206,7 +174,7 @@ export const IRON_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('iron_shield');
         break;
       }
-      case 4: {
+      case 3: {
         // I: Địa Chấn (telegraphed seismic slam around caster)
         actor.castLockTimer = 0.32;
         ctx.spawnTelegraph({
@@ -234,7 +202,7 @@ export const IRON_SKILLS: CharacterSkillModule = {
         ctx.playSkillSfx('charge_iron');
         break;
       }
-      case 5: {
+      case 4: {
         // O: Thiết Hoàng (shield + triple seismic shockwave ultimate)
         actor.castLockTimer = 0.3;
         actor.shieldTimer = Math.max(actor.shieldTimer, 2.5);

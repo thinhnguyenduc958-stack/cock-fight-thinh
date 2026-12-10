@@ -1,5 +1,7 @@
+import {useRef} from 'react';
 import {CheckCircle2, Download, Share, Smartphone, WifiOff, X} from 'lucide-react';
 import {soundEngine} from '../audio/soundEngine';
+import {useKeyboardNavigation} from '../hooks/useKeyboardNavigation';
 import {BrowserPlatform} from '../hooks/usePWAInstall';
 
 interface DownloadModalProps {
@@ -21,10 +23,21 @@ export function DownloadModal({
   isEmbedded,
   onTriggerInstall,
 }: DownloadModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useKeyboardNavigation({
+    containerRef: modalRef,
+    active: open,
+    onBack: onClose,
+  });
+
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-50 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      ref={modalRef}
+      className="absolute inset-0 z-50 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+    >
       <div className="w-full max-w-sm rounded-3xl bg-[#FEF3C7] border-3 border-stone-900 shadow-[0_8px_0_#1c1917] p-5 text-stone-900 relative">
         <button
           type="button"
